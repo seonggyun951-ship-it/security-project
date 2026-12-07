@@ -1,4 +1,7 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
+import { supabase } from '../../lib/supabase'
+import { fetchRows } from '../../lib/db'
+import { ruleKind, groupLabel } from '../../lib/wafBaseline'
 import {
   WAF_MANAGED_RULE_GROUPS, WAF_FIELDS, WAF_POSITIONS, IAM_READONLY_POLICIES,
   emptyRule, parsePortRange, normalizeCidr, emptyWafRule,
@@ -214,6 +217,23 @@ export function SgForm({ sgOptions, recentIds = [], vpcOptions = [], accountId =
   )
 }
 
+// 새 Web ACL에 함께 들어가는 WAF 기본 룰. 신청자가 고르는 것이 아니라 관리자가 정해 둔 것이라
+// 고르는 칸이 아니라 안내로 보여 준다 — 적용 함수(aws-request-apply)가 만들 때 넣는다.
+function BaselineNote({ scope }) {
+  const [rules, setRules] = useState([])
+  useEffect(() => {
+    fetchRows(supabase.from('waf_baseline_rules').select('name, rule, scope, enabled'), 'WAF 기본 룰')
+      .then(({ rows }) => setRules(rows))
+  }, [])
+  const mine = rules.filter((b) => b.enabled !== false && (b.scope === 'ALL' || b.scope === scope))
+  if (mine.length === 0) return null
+  return (
+    <p className="ac-sub" style={{ marginTop: 12, marginBottom: 0 }}>
+      관리자가 정한 기본 룰 {mine.length}개가 함께 들어갑니다 — {mine.map((b) => (ruleKind(b.rule) === 'managed' ? groupLabel(b.name) : b.name)).join(', ')}
+    </p>
+  )
+}
+
 export function WafForm({ aclOptions, recentIds = [], accountId = '', onSubmit, submitting }) {
   const [action, setAction] = useState('create_acl') // 'create_acl' | 'add_waf_rules'
   const [form, setForm] = useState({ acl_name: '', default_action: 'allow', target_id: '', reason: '' })
@@ -340,6 +360,7 @@ export function WafForm({ aclOptions, recentIds = [], accountId = '', onSubmit, 
               </label>
             ))}
           </div>
+          <BaselineNote scope={form.scope || 'REGIONAL'} />
         </>
       ) : (
         <>

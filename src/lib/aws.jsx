@@ -3,7 +3,9 @@ import { useState } from 'react'
 import { elapsedLabel, isAged } from './date'
 import { summarizePayload } from './discord'
 import { checkRequest, ENVIRONMENTS, envMeta, envNeedsSuper } from './rules'
+import { describeRule } from './wafBaseline'
 import ExplainPanel from '../components/ExplainPanel'
+import { DEMO } from './demo/mode'
 
 export const RESOURCE_META = {
   security_group:   { label: 'Security Group' },
@@ -18,6 +20,8 @@ export const RESOURCE_META = {
   route_table:      { label: '라우팅 테이블' },
   network_acl:      { label: '네트워크 ACL' },
   env_access:       { label: '환경 접근 권한' },
+  iam_access:       { label: 'IAM 정책 연결' },
+  firewall_baseline: { label: '보안 그룹 · NACL' },
 }
 
 // 환경 정의는 rules.js에 있다 (Node에서도 읽어야 해서).
@@ -30,6 +34,8 @@ export const ACTION_LABEL = {
   add_rules:            'SG 규칙 추가',
   create_acl:           '신규 WAF 생성',
   add_waf_rules:        'WAF 규칙 추가',
+  apply_waf_baseline:   'WAF 기본 룰 일괄 적용',
+  apply_fw_baseline:    '방화벽 기본 룰 일괄 조치',
   create_readonly_user: '읽기전용 계정 생성',
   create_vpc:           'VPC 생성',
   create_subnet:        '서브넷 생성',
@@ -43,6 +49,8 @@ export const ACTION_LABEL = {
   delete_nacl_rules:    'NACL 규칙 삭제',
   grant_env_access:     '환경 권한 부여',
   revoke_env_access:    '환경 권한 회수',
+  attach_iam_policies:  'IAM 정책 붙이기',
+  detach_iam_policies:  'IAM 정책 떼기',
 }
 
 // NACL 규칙 표시용
@@ -59,11 +67,22 @@ export const DELETE_ACTIONS = ['delete_iam_user', 'delete_sg_rules', 'delete_waf
 export const isDeleteAction = (a) => DELETE_ACTIONS.includes(a)
 
 // 2차 승인(최고 관리자)까지 거치는 신청인지.
-// 삭제 전부와, prod·db 환경 권한을 새로 주는 경우가 해당한다.
+// 삭제 전부와, prod·db 환경 권한을 새로 주는 경우, WAF 기본 룰 일괄 적용이 해당한다
+// (일괄 적용은 모든 Web ACL에 한꺼번에 걸린다).
 // 실제 강제는 Edge Function이 하고 이건 화면 표시용이다.
 export function needsSuperApproval(r) {
   if (isDeleteAction(r.action)) return true
+  if (r.action === 'apply_waf_baseline' || r.action === 'apply_fw_baseline') return true
+  // IAM 관리 화면의 정책 붙이기 · 떼기는 전부 최고 관리자가 승인한다
+  if (r.action === 'attach_iam_policies' || r.action === 'detach_iam_policies') return true
   return r.action === 'grant_env_access' && envNeedsSuper(r.payload?.environment)
+}
+
+// 2차 승인까지 끝나면 무슨 일이 일어나는지 — 승인 버튼과 안내 문구에 붙이는 말
+export function superVerb(action) {
+  if (isDeleteAction(action)) return '삭제'
+  if (['apply_waf_baseline', 'apply_fw_baseline', 'attach_iam_policies', 'detach_iam_policies'].includes(action)) return '적용'
+  return '부여'
 }
 
 // 한 번에 승인에서 빼는 신청과 그 이유. null이면 함께 승인할 수 있다.
@@ -72,6 +91,7 @@ export function needsSuperApproval(r) {
 //   IAM 계정 생성  승인하면서 액세스 키 발급 여부를 정하고, 발급되면 비밀 키를 그 자리에서 한 번만 보여준다
 export function bulkBlockReason(r) {
   if (r.status !== 'pending') return '대기 중인 신청만 함께 승인할 수 있습니다'
+  if ((r.discord_message_id || r.discord_error) && !r.discord_approved_at) return '디스코드에서 먼저 승인해야 합니다'
   if (isDeleteAction(r.action)) return '삭제는 되돌릴 수 없어 하나씩 승인합니다'
   if (needsSuperApproval(r)) return '2단계 승인 대상이라 하나씩 승인합니다'
   if (r.resource_type === 'iam_user') return '액세스 키 발급 여부를 정해야 해서 하나씩 승인합니다'
@@ -213,6 +233,23 @@ export function reqDetailLines(r) {
   if (r.action === 'add_waf_rules') {
     return (p.rules || []).map(wafRuleLabel)
   }
+  if (r.action === 'apply_waf_baseline') {
+    return [
+      ...(p.targets || []).map((t) => [
+        `${t.web_acl_name} (${t.scope === 'CLOUDFRONT' ? '글로벌' : '리전'})`,
+        t.add?.length ? `추가 ${t.add.join(', ')}` : '',
+        t.fix?.length ? `정해 둔 대로 되돌림 ${t.fix.join(', ')}` : '',
+      ].filter(Boolean).join(' — ')),
+      // 이름만으로는 무엇이 들어가는지 알 수 없다 — 승인하는 사람이 규칙 내용을 읽고 누르게 한다
+      ...(p.rules || []).map((rule) => `${rule.Name}: ${describeRule(rule)}`),
+    ]
+  }
+  if (r.action === 'apply_fw_baseline') {
+    return (p.targets || []).flatMap((t) => [
+      ...(t.revoke || []).map((i) => `${t.resource_name} — 허용 제거: ${i.label} (${(i.rules || []).join(', ')})`),
+      ...(t.add || []).map((i) => `${t.resource_name} — 거부 추가: ${i.label} (${(i.rules || []).join(', ')})`),
+    ])
+  }
   if (r.action === 'create_readonly_user') {
     const policy = IAM_READONLY_POLICIES.find((x) => x.arn === p.policy_arn)
     return [
@@ -235,6 +272,16 @@ export function reqDetailLines(r) {
   }
   if (r.action === 'delete_iam_user') {
     return [`삭제 대상 계정: ${p.user_name}`, '연결된 액세스 키와 정책도 함께 제거됩니다']
+  }
+  if (r.action === 'attach_iam_policies') {
+    return [`대상 IAM 사용자: ${p.user_name || '-'}`, ...(p.policies || []).map((x) => `붙일 정책: ${x.name} (${x.arn})`)]
+  }
+  if (r.action === 'detach_iam_policies') {
+    return [
+      `대상 IAM 사용자: ${p.user_name || '-'}`,
+      ...(p.policies || []).map((n) => `뗄 정책: ${n}`),
+      ...(p.inline || []).map((n) => `지울 정책(계정에 직접 쓴 것): ${n}`),
+    ]
   }
   if (r.action === 'delete_sg_rules') {
     return [`대상 SG: ${p.sg_name || p.sg_id}`, ...(p.rules || []).map(sgRuleLabel)]
@@ -309,6 +356,24 @@ export function reqWarnings(r) {
     if (p.environment === 'dev') {
       out.push('dev 환경은 생성·수정·삭제가 모두 가능합니다.')
     }
+  }
+
+  if (r.action === 'attach_iam_policies') {
+    out.push('계정의 권한이 늘어납니다. 최고 관리자 승인까지 받아야 붙습니다.')
+  }
+  if (r.action === 'detach_iam_policies') {
+    out.push('이 정책으로 하던 일은 적용되는 즉시 할 수 없게 됩니다. 최고 관리자 승인까지 받아야 떼어집니다.')
+    if ((p.inline || []).length > 0) out.push('계정에 직접 쓴 정책은 지우면 내용이 사라져 되돌릴 수 없습니다.')
+  }
+
+  if (r.action === 'apply_waf_baseline') {
+    out.push(`Web ACL ${(p.targets || []).length}개에 한꺼번에 적용됩니다. 최고 관리자 승인이 필요합니다.`)
+    out.push('기본 룰은 맨 앞 순서에 들어갑니다. 정상 요청까지 막지 않는지 적용 뒤 확인해 주세요.')
+  }
+
+  if (r.action === 'apply_fw_baseline') {
+    out.push(`보안 그룹 · NACL ${(p.targets || []).length}곳이 한꺼번에 바뀝니다. 최고 관리자 승인이 필요합니다.`)
+    out.push('허용 규칙을 걷어 내면 그 경로의 접속이 바로 끊깁니다. 쓰고 있는 경로가 아닌지 확인해 주세요.')
   }
 
   if (r.action === 'create_acl' && p.default_action !== 'block') {
@@ -442,7 +507,7 @@ export function ReqTable({ requests, onOpen, selectedId, checked, onCheck, onChe
 //
 // 목록을 덮지 않고 옆에 나란히 있어서, 고르고 판단하고 다음으로 넘어가는 흐름이 끊기지 않는다.
 // 줄글이 아니라 항목별 서식으로 묶어 편지 본문처럼 읽히지 않게 한다.
-export function ReqDrawer({ r, busyId, onApprove, onReject, onClose, isSuper = false }) {
+export function ReqDrawer({ r, busyId, onApprove, onReject, onClose, onDiscord, isSuper = false }) {
   // 상주형 패널 — 아무것도 고르지 않았을 때도 자리를 지킨다.
   if (!r) {
     return (
@@ -457,6 +522,11 @@ export function ReqDrawer({ r, busyId, onApprove, onReject, onClose, isSuper = f
   const busy = busyId === r.id
   const isDelete = isDeleteAction(r.action)
   const actionable = r.status === 'pending' || (needsSuperApproval(r) && r.status === 'awaiting_super')
+  // 디스코드 먼저, 그다음 콘솔 — 모든 신청이 대상이다. 디스코드에 승인 요청이 올라가 있고 아직 승인 전이면 콘솔 승인을 잠근다.
+  // (잠그지 않아도 서버가 거절한다. 여기는 눌러 보기 전에 알려 주는 것이다)
+  const waitDiscord = !!r.discord_message_id && !r.discord_approved_at
+  // 디스코드에 올리지 못한 신청 — 이유를 보여 주고 다시 보내게 한다
+  const failDiscord = !r.discord_message_id && !!r.discord_error
 
   return (
       <aside className="rv">
@@ -489,6 +559,16 @@ export function ReqDrawer({ r, busyId, onApprove, onReject, onClose, isSuper = f
             {r.first_approver_email && (
               <div className="rd-kv"><span className="rd-k">1차 승인</span><span className="rd-v">{r.first_approver_email}</span></div>
             )}
+            {(r.discord_approved_at || waitDiscord || failDiscord) && (
+              <div className="rd-kv">
+                <span className="rd-k">디스코드</span>
+                <span className="rd-v">
+                  {r.discord_approved_at
+                    ? `승인 — ${r.discord_approver_name || ''} · ${new Date(r.discord_approved_at).toLocaleString('ko-KR')}`
+                    : failDiscord ? `보내지 못함 — ${r.discord_error}` : '승인 대기 중'}
+                </span>
+              </div>
+            )}
             <div className="rd-kv">
               <span className="rd-k">신청</span>
               <span className="rd-v">{new Date(r.requested_at).toLocaleString('ko-KR')} · {elapsedLabel(r.requested_at)} 전</span>
@@ -515,7 +595,12 @@ export function ReqDrawer({ r, busyId, onApprove, onReject, onClose, isSuper = f
 
         {actionable && onApprove && (
           <div className="rd-foot">
-            {isDelete ? (
+            {waitDiscord || failDiscord ? (
+              <>
+                <span className="rt-hold" style={{ flex: 1 }}>{failDiscord ? '디스코드로 승인 요청을 보내지 못했습니다.' : '디스코드에서 먼저 승인해야 합니다.'}</span>
+                {onDiscord && <button className="ac-btn ac-btn-secondary" disabled={busy} onClick={() => onDiscord(r.id)}>디스코드로 다시 보내기</button>}
+              </>
+            ) : isDelete ? (
               isSuper ? (
                 <button className="ac-btn ac-btn-danger" style={{ flex: 1 }} disabled={busy} onClick={() => onApprove(r.id)}>
                   {busy ? '처리 중...' : r.status === 'awaiting_super' ? '최종 승인 후 삭제' : '승인 후 삭제'}
@@ -528,10 +613,10 @@ export function ReqDrawer({ r, busyId, onApprove, onReject, onClose, isSuper = f
                 </button>
               )
             ) : needsSuperApproval(r) ? (
-              // prod·db 환경 권한 부여 — 삭제와 같은 2단계 승인을 거친다
+              // prod·db 환경 권한 부여, WAF 기본 룰 일괄 적용 — 삭제와 같은 2단계 승인을 거친다
               isSuper ? (
                 <button className="ac-btn" style={{ flex: 1 }} disabled={busy} onClick={() => onApprove(r.id)}>
-                  {busy ? '처리 중...' : r.status === 'awaiting_super' ? '최종 승인 후 부여' : '승인 후 부여'}
+                  {busy ? '처리 중...' : `${r.status === 'awaiting_super' ? '최종 승인' : '승인'} 후 ${superVerb(r.action)}`}
                 </button>
               ) : r.status === 'awaiting_super' ? (
                 <span className="rt-hold" style={{ flex: 1 }}>최고 관리자 승인을 기다리는 중입니다.</span>
@@ -586,12 +671,13 @@ export function BulkPanel({ requests, busyId, busy, onApprove, onUncheck, onClea
       </div>
 
       <div className="rd-body">
-        <div className="bk-explain">
+        {/* 체험 사이트엔 신청 설명이 없다(ExplainPanel이 감춘다) — 한꺼번에 여는 버튼도 같이 */}
+        {!DEMO && <div className="bk-explain">
           <span>판정 설명</span>
           <button className="ac-btn ac-btn-secondary" disabled={busy}
             // 이미 연 설명은 그대로 두고 아직 안 연 것만 시작한다(ExplainPanel이 idle일 때만 반응)
             onClick={() => setExplainAll((n) => n + 1)}>모두 설명 보기</button>
-        </div>
+        </div>}
 
         {requests.map((r) => {
           const detail = reqDetailLines(r)

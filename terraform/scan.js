@@ -18,6 +18,7 @@ import {
   EC2Client, DescribeVpcsCommand, DescribeNetworkAclsCommand,
   DescribeSecurityGroupsCommand, DescribeSubnetsCommand,
 } from '@aws-sdk/client-ec2'
+import { loadBaselineState, baselineFindings } from '../src/lib/wafBaseline.js'
 
 // 설정은 모듈을 읽을 때가 아니라 쓸 때 읽는다.
 // 최상단에서 읽으면 .env를 나중에 불러오는 호출자에서 값이 비어 있다.
@@ -187,6 +188,31 @@ export async function runScan(supabase, { notify } = {}) {
       })
     }
 
+    // WAF 기본 룰 — Prowler가 아니라 우리 판정이다. 관리자가 정한 기본 룰과 수집된 Web ACL을 견준다
+    // (화면·수집 함수와 같은 src/lib/wafBaseline.js). 같은 표에 올려야 보류·예외·닫힘 확인을 똑같이 탄다.
+    //
+    // 읽다가 실패하면 '이번엔 판정하지 못했다'로 둔다. 빈 결과로 넘기면 아래에서 전부 고쳐진 것으로 닫아 버린다.
+    let baseline = { rows: [], passed: 0, ok: true }
+    try {
+      const { acls, rules } = await loadBaselineState(supabase)
+      baseline = { ...baselineFindings(acls, rules), ok: true }
+    } catch (e) {
+      baseline.ok = false
+      console.error('WAF 기본 룰 판정 실패 (점검은 계속):', e.message)
+    }
+    for (const r of baseline.rows) {
+      const owner = owners.get(r.resource_id) || {}
+      byKey.set(`${r.check_id}::${r.resource_id}`, {
+        ...r,
+        request_id: owner.request_id || null,
+        owner_email: owner.owner_email || null,
+        environment: null,
+        last_seen_at: now,
+        resolved_at: null,
+      })
+    }
+    const failed = fails.length + baseline.rows.length
+
     // 이번 점검 전에 열려 있던 것
     const { data: before } = await supabase
       .from('scan_findings')
@@ -211,6 +237,7 @@ export async function runScan(supabase, { notify } = {}) {
     //
     // 체크마다 묶어서 한 번에 처리한다. 건별로 보내면 수백 번 왕복하게 된다.
     const goneKeys = [...beforeKeys].filter((k) => !seenKeys.has(k))
+      .filter((k) => baseline.ok || !k.startsWith('waf_baseline_'))
     const goneByCheck = new Map()
     for (const key of goneKeys) {
       const [checkId, resourceId] = key.split('::')
@@ -228,16 +255,16 @@ export async function runScan(supabase, { notify } = {}) {
 
     await supabase.from('scan_runs').update({
       finished_at: now,
-      total: results.length,
-      failed: fails.length,
-      passed,
+      total: results.length + baseline.rows.length + baseline.passed,
+      failed,
+      passed: passed + baseline.passed,
       new_findings: newOnes.length,
       resolved_findings: goneKeys.length,
     }).eq('id', run.id)
 
-    if (notify) await sendSummary(notify, { fails, rows, newOnes, goneKeys, passed })
+    if (notify) await sendSummary(notify, { failed, rows, newOnes, goneKeys, passed: passed + baseline.passed })
 
-    return { total: results.length, failed: fails.length, passed, new: newOnes.length, resolved: goneKeys.length }
+    return { total: results.length + baseline.rows.length + baseline.passed, failed, passed: passed + baseline.passed, new: newOnes.length, resolved: goneKeys.length }
   } catch (e) {
     await supabase.from('scan_runs')
       .update({ finished_at: new Date().toISOString(), error: String(e).slice(0, 500) })
@@ -250,7 +277,7 @@ export async function runScan(supabase, { notify } = {}) {
 
 const SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3 }
 
-async function sendSummary(notify, { fails, rows, newOnes, goneKeys, passed }) {
+async function sendSummary(notify, { failed, rows, newOnes, goneKeys, passed }) {
   const bySev = {}
   for (const r of rows) bySev[r.severity] = (bySev[r.severity] || 0) + 1
   const sevLine = Object.entries(bySev)
@@ -258,7 +285,7 @@ async function sendSummary(notify, { fails, rows, newOnes, goneKeys, passed }) {
     .map(([k, v]) => `${k} ${v}`).join(' · ') || '없음'
 
   const lines = [
-    `🔍 **AWS 보안 점검** — 위반 ${fails.length}건 / 통과 ${passed}건`,
+    `🔍 **AWS 보안 점검** — 위반 ${failed}건 / 통과 ${passed}건`,
     `심각도: ${sevLine}`,
   ]
 

@@ -493,7 +493,10 @@ function FindingPanel({
       <div className="ac-side-b">
         {pane === 'why' && (
           <>
-            {g.detail && <div className="sf-why">{g.detail}</div>}
+            {/* WAF 기본 룰은 Web ACL마다 걸린 규칙이 다르다 — 첫 건만 보여 주면 나머지가 무엇인지 알 수 없다 */}
+            {g.check_id.startsWith('waf_baseline_')
+              ? g.items.map((it) => it.detail && <div key={it.id} className="sf-why">{it.detail}</div>)
+              : g.detail && <div className="sf-why">{g.detail}</div>}
             {/* 왜 문제이고 어떻게 고치는지 — 지식 베이스에 이 체크 ID가 그대로 있다 */}
             <ExplainPanel key={g.check_id} finding={{
               check_id: g.check_id,

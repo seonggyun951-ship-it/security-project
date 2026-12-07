@@ -1,0 +1,1296 @@
+{
+ "ask": [
+  {
+   "question": "지금 점검 결과에서 가장 급한 건 뭐예요?",
+   "answer": "가장 급한 건 Critical 항목 중에서도 루트 계정에 하드웨어 인증 기기가 없다는 점입니다. 우리 설계는 AWS·GCP 모두 MFA 필수로 운영하기로 되어 있는데, 모든 권한의 최상위에 있는 루트 계정이 이를 충족하지 못하고 있어서 계정이 탈취되면 피해가 전체 계정으로 번질 수 있습니다. 참고로 나머지 Critical 두 건, 즉 AdministratorAccess 정책 부착과 kim.dev 사용자에게 관리자 권한이 직접 붙은 문제는 관리자가 기한을 정해 미뤄 둔 상태라 급한 목록에서는 뺐습니다. 그다음 우선순위는 예외 표시가 없는 High 항목들로, team-qa-access·ops-bot-policy·team-dev-access가 권한 상승 경로를 만드는 문제, terraform-runner와 console-automation의 인라인 정책 권한 상승, core-db-net-flow-logs-role과 legacy-test-role이 다른 서비스에 몰래 쓰일 수 있는 문제, 그리고 계정 111122223333에서 일부 리전의 활동이 기록되지 않는 문제 순입니다.",
+   "sources": [
+    {
+     "source": "scan",
+     "ref": "iam_aws_attached_policy_no_administrative_privileges",
+     "similarity": null,
+     "title": "Critical · AdministratorAccess"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_user_administrator_access_policy",
+     "similarity": null,
+     "title": "Critical · kim.dev"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_user_hardware_mfa_enabled",
+     "similarity": null,
+     "title": "High · kim.dev, console-automation, park.ops, lee.qa, terraform-runner, choi.analyst, webhook-bot"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_policy_allows_privilege_escalation",
+     "similarity": null,
+     "title": "High · team-qa-access, ops-bot-policy, team-dev-access"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_user_with_temporary_credentials",
+     "similarity": null,
+     "title": "High · console-automation, park.ops, terraform-runner"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_inline_policy_allows_privilege_escalation",
+     "similarity": null,
+     "title": "High · terraform-runner, console-automation"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_role_cross_service_confused_deputy_prevention",
+     "similarity": null,
+     "title": "High · core-db-net-flow-logs-role, legacy-test-role"
+    },
+    {
+     "source": "scan",
+     "ref": "cloudtrail_multi_region_enabled",
+     "similarity": null,
+     "title": "High · 111122223333"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-iam",
+     "similarity": null,
+     "title": "신원·접근통제 (IAM)"
+    },
+    {
+     "source": "policy",
+     "ref": "policy-environments",
+     "similarity": null,
+     "title": "이 시스템의 환경별 접근 권한"
+    },
+    {
+     "source": "ismsp",
+     "ref": "2.5.3 사용자 인증",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.3 — 사용자 인증"
+    },
+    {
+     "source": "ismsp",
+     "ref": "2.5.5 특수 계정 및 권한 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.5 — 특수 계정 및 권한 관리"
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash",
+   "tried": [
+    {
+     "model": "nvidia/nemotron-3-ultra-550b-a55b",
+     "ms": 370,
+     "error": "503 {\"message\":\"Service temporarily overloaded\",\"type\":\"Overloaded\",\"code\":503}"
+    },
+    {
+     "model": "z-ai/glm-5.3-flash",
+     "ms": 50991,
+     "first_ms": 9671
+    }
+   ]
+  },
+  {
+   "question": "kim.dev 계정은 왜 문제예요?",
+   "answer": "kim.dev는 점검에서 네 가지 항목으로 지적됐습니다. 가장 심각한 Critical 항목은 모든 권한을 허용하는 AdministratorAccess 정책이 이 사용자에게 그대로 붙어 있다는 것인데, 우리 설계는 역할 기반 최소 권한과 승인 기반 임시 권한 부여가 원칙이라 한 사람이 전체 관리자 권한을 상시로 쥐고 있는 모습은 그 원칙에 정면으로 어긋납니다. 다만 이 항목은 관리자가 2026년 12월 9일까지 기한을 정해 미뤄 둔 상태라 지금 당장 처리 대상으로 분류되지는 않습니다. High 등급으로는 하드웨어 인증 기기(MFA)를 쓰지 않는다는 지적이 있는데, MFA 필수가 우리 정책인 만큼 문제이고 이것도 2027년 9월 8일까지 보류 중입니다. 미뤄지지 않은 항목으로는 쓰지 않는 Bedrock 권한을 그대로 갖고 있다는 Medium 항목(권한 검토 후 회수 대상)과, 정책을 그룹이나 역할이 아니라 사용자에게 직접 붙였다는 Low 항목이 있어 권한 정리 대상입니다.",
+   "sources": [
+    {
+     "source": "scan",
+     "ref": "iam_aws_attached_policy_no_administrative_privileges",
+     "similarity": null,
+     "title": "Critical · AdministratorAccess"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_user_administrator_access_policy",
+     "similarity": null,
+     "title": "Critical · kim.dev"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_user_hardware_mfa_enabled",
+     "similarity": null,
+     "title": "High · kim.dev, console-automation, park.ops, lee.qa, terraform-runner, choi.analyst, webhook-bot"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_user_access_not_stale_to_bedrock",
+     "similarity": null,
+     "title": "Medium · kim.dev, terraform-runner"
+    },
+    {
+     "source": "scan",
+     "ref": "iam_policy_attached_only_to_group_or_roles",
+     "similarity": null,
+     "title": "Low · console-automation, choi.analyst, park.ops, lee.qa, kim.dev, terraform-runner, webhook-bot"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-iam",
+     "similarity": null,
+     "title": "신원·접근통제 (IAM)"
+    },
+    {
+     "source": "ismsp",
+     "ref": "2.5.5 특수 계정 및 권한 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.5 — 특수 계정 및 권한 관리"
+    },
+    {
+     "source": "ismsp",
+     "ref": "2.5.3 사용자 인증",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.3 — 사용자 인증"
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash",
+   "tried": [
+    {
+     "model": "nvidia/nemotron-3-ultra-550b-a55b",
+     "ms": 368,
+     "error": "503 {\"message\":\"Service temporarily overloaded\",\"type\":\"Overloaded\",\"code\":503}"
+    },
+    {
+     "model": "z-ai/glm-5.3-flash",
+     "ms": 69899,
+     "first_ms": 6922
+    }
+   ]
+  },
+  {
+   "question": "개인정보 DB는 어떻게 접근하나요?",
+   "answer": "개인정보 DB는 인터넷과 완전히 격리된 별도 VPC(core-pii-net, 10.77.0.0/16) 안에 두고, 앱이 이 대역으로 직접 붙는 경로는 없습니다. 운영 환경에서는 PrivateLink 엔드포인트로 들어와 그 뒤의 DB 접근제어 게이트웨이(DB SAFER)를 거쳐야만 DB에 닿으며, 최소 권한으로만 접근이 허용됩니다. 게이트웨이에서 모든 접속과 쿼리를 기록하고 정책으로 통제·마스킹하며, 접속기록은 2년간 보관합니다. 이 VPC는 별도 IAM과 별도 감사 체계로 관리되고, 게이트웨이 장애 같은 긴급 상황에만 클라우드 콘솔 직접 접속을 허용하되 CloudTrail에 별도 기록을 남기고 사후 감사를 거칩니다. 이런 구성은 개인정보처리시스템에 요구되는 접근통제와 접속기록 보관 요구를 충족합니다.",
+   "sources": [
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-aws-vpc-pii",
+     "similarity": null,
+     "title": "AWS core-pii-net (10.77.0.0/16)"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-pii-isolation",
+     "similarity": null,
+     "title": "개인정보 DB 격리 원칙 (AWS·GCP 공통)"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-logging",
+     "similarity": null,
+     "title": "중앙 로깅·SIEM"
+    },
+    {
+     "source": "policy",
+     "ref": "policy-data-zones",
+     "similarity": null,
+     "title": "이 시스템의 데이터 계층(일반 DB·개인정보 DB) 신청 정책"
+    },
+    {
+     "source": "ismsp",
+     "ref": "2.6.4 데이터베이스 접근",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.6.4 — 데이터베이스 접근"
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash",
+   "tried": [
+    {
+     "model": "nvidia/nemotron-3-ultra-550b-a55b",
+     "ms": 371,
+     "error": "503 {\"message\":\"Service temporarily overloaded\",\"type\":\"Overloaded\",\"code\":503}"
+    },
+    {
+     "model": "z-ai/glm-5.3-flash",
+     "ms": 22474,
+     "first_ms": 6864
+    }
+   ]
+  },
+  {
+   "question": "dev 환경은 인터넷에서 접속되나요?",
+   "answer": "아니요, 인터넷에서 dev 환경으로 직접 들어올 수는 없습니다. core-dev-net(10.60.0.0/16)는 비공개 환경으로 설계되어 인바운드가 전면 차단되어 있어서, 인터넷 게이트웨이 구성요소가 있더라도 바깥에서 안으로 들어오는 접속은 받지 않습니다. 방향이 반대인 나가는 트래픽만 NAT의 고정 IP 198.51.100.77로 나가며, 외부 시스템이 이 IP를 화이트리스트하는 방식으로 통신합니다. 들어오는 접속은 원래 로드밸런서를 통해서만 받도록 되어 있는데 dev에는 그런 외부 유입 경로가 열려 있지 않습니다. 대신 dev는 사내망 대역으로 등록되어 있어 내부에서 접근하고, 접근 권한은 관리자 승인을 거쳐 IAM 그룹으로 부여받아 8시간짜리 임시 자격증명으로 작업하게 됩니다.",
+   "sources": [
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-aws-vpc-dev",
+     "similarity": null,
+     "title": "AWS core-dev-net (10.60.0.0/16)"
+    },
+    {
+     "source": "policy",
+     "ref": "policy-environments",
+     "similarity": null,
+     "title": "이 시스템의 환경별 접근 권한"
+    },
+    {
+     "source": "policy",
+     "ref": "policy-internal-cidrs",
+     "similarity": null,
+     "title": "이 시스템이 사내망으로 보는 대역"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-egress",
+     "similarity": null,
+     "title": "밖으로 나가는 고정 IP (NAT EIP)"
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash",
+   "tried": [
+    {
+     "model": "nvidia/nemotron-3-ultra-550b-a55b",
+     "ms": 15003,
+     "error": "15초 동안 첫 글자 없음"
+    },
+    {
+     "model": "z-ai/glm-5.3-flash",
+     "ms": 62301,
+     "first_ms": 8288
+    }
+   ]
+  },
+  {
+   "question": "개인정보 접속기록은 몇 년 보관하나요?",
+   "answer": "개인정보 접속기록은 2년간 보관합니다. 개인정보 DB는 별도 VPC인 core-pii-net(10.77.0.0/16)에 격리되어 있고, 운영 환경에서는 PrivateLink 엔드포인트를 거쳐 DB 접근제어 게이트웨이(DB SAFER)로만 접근할 수 있으며, 이 게이트웨이에서 모든 접속과 쿼리가 기록됩니다. 기록된 접속기록은 AWS·GCP 양쪽을 연동해 중앙 로그 저장소(불변·암호화)에 모아 관제·이상행위 탐지에 활용하고, 개인정보 관련 로그는 2년, 일반 로그는 1년 보관합니다. 2년으로 정한 것은 고유식별정보·민감정보를 다루거나 5만 명 이상의 개인정보를 처리할 때 접속기록을 2년 이상 두어야 한다는 개인정보보호법 안전성 확보조치 요구를 충족하기 위해서입니다.",
+   "sources": [
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-pii-isolation",
+     "similarity": null,
+     "title": "개인정보 DB 격리 원칙 (AWS·GCP 공통)"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-logging",
+     "similarity": null,
+     "title": "중앙 로깅·SIEM"
+    },
+    {
+     "source": "policy",
+     "ref": "policy-data-zones",
+     "similarity": null,
+     "title": "이 시스템의 데이터 계층(일반 DB·개인정보 DB) 신청 정책"
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash",
+   "tried": [
+    {
+     "model": "nvidia/nemotron-3-ultra-550b-a55b",
+     "ms": 286,
+     "error": "503 {\"message\":\"Service temporarily overloaded\",\"type\":\"Overloaded\",\"code\":503}"
+    },
+    {
+     "model": "z-ai/glm-5.3-flash",
+     "ms": 22795,
+     "first_ms": 6947
+    }
+   ]
+  },
+  {
+   "question": "AWS랑 GCP는 어떻게 연결돼요?",
+   "answer": "AWS와 GCP는 IPsec 기반 Site-to-Site VPN으로 연결하며, 안정성을 위해 터널을 두 개 둡니다. 라우팅은 AWS 운영 대역(172.16.11·12/24)과 GCP 운영 대역(10.111.16.0/20)을 운영끼리 잇는 형태입니다. 두 클라우드의 IP 대역은 겹치면 라우팅 자체가 불가능하기 때문에, 처음부터 AWS(10.10·10.20·172.16·192.168·10.99)와 GCP(10.100·10.101·10.102)로 분리해 설계했습니다. 개인정보 DB 사이에는 별도의 암호화 채널을 깔고, 양쪽 클라우드의 DB 접근제어 게이트웨이를 연동해 접속기록을 통합 관리합니다. 이런 트래픽은 모두 VPN 안에서만 흐르므로 인터넷에 노출되지 않습니다.",
+   "sources": [
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-interconnect",
+     "similarity": null,
+     "title": "두 클라우드 연결 (Site-to-Site VPN)"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-gcp",
+     "similarity": null,
+     "title": "GCP 프로젝트 구조"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-cidr-map",
+     "similarity": null,
+     "title": "대역별 용도 (어느 IP 대역이 무슨 시스템인지)"
+    },
+    {
+     "source": "virtual_infra",
+     "ref": "vinfra-overview",
+     "similarity": null,
+     "title": "가상 회사 멀티클라우드 구조 개요"
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash",
+   "tried": [
+    {
+     "model": "nvidia/nemotron-3-ultra-550b-a55b",
+     "ms": 15009,
+     "error": "15초 동안 첫 글자 없음"
+    },
+    {
+     "model": "z-ai/glm-5.3-flash",
+     "ms": 31438,
+     "first_ms": 4733
+    }
+   ]
+  }
+ ],
+ "explain": {
+  "cloudtrail_bedrock_logging_enabled": {
+   "explanation": "이 항목은 Amazon Bedrock API 호출을 기록하도록 설정된 CloudTrail 추적이 하나도 없다는 점에서 보통 등급으로 판정되었습니다. Bedrock에서 모델 호출이나 설정 변경이 일어나도 기록이 남지 않으면 누가 언제 무엇을 했는지 나중에 되짚을 수 없고, 처음부터 로그가 꺼져 있으면 공격자가 흔적을 지울 필요조차 없어진다는 점이 위험 근거입니다. 또한 정보시스템의 필요한 로그를 정해진 절차에 따라 생성해 안전하게 보관해야 한다는 인증 기준에도 맞지 않는 상태입니다. 조치 방법은 로깅 중인 CloudTrail 추적을 최소 하나 확보하고, Bedrock 관리 이벤트가 기록되도록 하거나 Bedrock 리소스 유형을 대상으로 하는 고급 이벤트 선택자를 추가해 데이터 평면 호출까지 남기는 것입니다. 설정 후에는 해당 추적이 실제로 Bedrock 관련 기록을 남기고 있는지 확인하면 됩니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.9.4 로그 및 접속기록 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.9.4 — 로그 및 접속기록 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.9. 시스템 및 서비스 운영관리 인증기준: 서버, 응용프로그램, 보안시스템, 네트워크시스템 등 정보시스템에 대한 사용자 접속기록, 시스템로그, 권한부여 내역 등의 로그유형, 보존기간, 보존방법 등을 정하고 위·변조, 도난, 분실되지 않도록 안전하게 보존·관리하여야 한다. 주요 확인사항: · 서버, 응용프로그램, 보안시스템, 네트워크시스템 등 정보시스템에 대한 ",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1685.002",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1685.002 — 보안 도구 무력화: 클라우드 로그 끄기",
+     "excerpt": "무엇을 하는 공격인가: 클라우드 로깅을 끄거나 지워 자기 행적을 남기지 않습니다. 우리 설정과의 관계: 기록이 처음부터 꺼져 있으면 공격자가 지우는 수고조차 필요 없습니다. 침해를 나중에 되짚을 수단도 함께 사라집니다. MITRE가 제시한 완화책: M1018 User Account Management (사용자 계정 관리) ─── MITRE ATT&CK T1685.002 — Disable or",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "cloudtrail_bedrock_logging_enabled",
+     "similarity": null,
+     "title": "AWS 보안 기준 — CloudTrail logs Amazon Bedrock API calls for security auditing",
+     "excerpt": "서비스: cloudtrail · 심각도: 보통 설명: At least one actively logging CloudTrail trail records Amazon Bedrock API activity through management events or advanced event selectors targeting Bedrock resources. This check covers contro",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "cloudtrail_multi_region_enabled": {
+   "explanation": "이번 점검에서 해당 리전에 로깅이 켜진 CloudTrail 추적이 하나도 없는 것으로 확인되어 높은 위험도로 판정되었습니다. CloudTrail은 AWS에서 누가 어떤 API 작업을 하고 설정을 바꿨는지 기록을 남기는 감사 장치인데, 이것이 꺼져 있으면 침해가 있었을 때 되짚어볼 근거 자체가 없습니다. 기록이 처음부터 없으면 공격자가 흔적을 지울 필요조차 없으므로, 무단 작업이나 데이터 유출이 있어도 뒤늦게 알아차리기 어려운 상태입니다. 이는 로그를 정해두고 안전하게 보존하라는 ISMS-P 인증기준과 중요한 사건을 남기고 이상 징후에 경보를 내라는 보안 로깅 요구에도 맞지 않습니다. 조치로는 이 리전에서 CloudTrail 추적을 최소 하나 만들어 로깅을 시작 상태로 켜면 되고, 여러 리전을 한 번에 덮는 멀티리전 추적으로 구성하면 다른 리전의 감사 빈틈도 함께 막을 수 있습니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.9.4 로그 및 접속기록 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.9.4 — 로그 및 접속기록 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.9. 시스템 및 서비스 운영관리 인증기준: 서버, 응용프로그램, 보안시스템, 네트워크시스템 등 정보시스템에 대한 사용자 접속기록, 시스템로그, 권한부여 내역 등의 로그유형, 보존기간, 보존방법 등을 정하고 위·변조, 도난, 분실되지 않도록 안전하게 보존·관리하여야 한다. 주요 확인사항: · 서버, 응용프로그램, 보안시스템, 네트워크시스템 등 정보시스템에 대한 ",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1685.002",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1685.002 — 보안 도구 무력화: 클라우드 로그 끄기",
+     "excerpt": "무엇을 하는 공격인가: 클라우드 로깅을 끄거나 지워 자기 행적을 남기지 않습니다. 우리 설정과의 관계: 기록이 처음부터 꺼져 있으면 공격자가 지우는 수고조차 필요 없습니다. 침해를 나중에 되짚을 수단도 함께 사라집니다. MITRE가 제시한 완화책: M1018 User Account Management (사용자 계정 관리) ─── MITRE ATT&CK T1685.002 — Disable or",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A09:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A09:2021 — 로깅·모니터링 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 무슨 일이 있었는지 남지 않아 침해를 늦게 아는 문제입니다. 무엇을 하라는 것인가: 로그인·접근 실패 같은 중요한 사건을 남기고, 위변조되지 않게 보관하며, 이상 징후에 경보가 울리게 하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A09:2021 — 보안 로깅·모니터링 실패 항목: How to Prevent Developers should i",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "cloudtrail_multi_region_enabled",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Region has at least one CloudTrail trail logging",
+     "excerpt": "서비스: cloudtrail · 심각도: 높음 설명: AWS CloudTrail has at least one trail with logging enabled in every region. A multi-region trail or a regional trail counts for coverage in that region. 위험: Missing coverage in any region cr",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "ec2_securitygroup_not_used": {
+   "explanation": "이 항목은 보안 그룹 member-dbproxy-sg가 네트워크 인터페이스에 연결되어 있지 않고 Lambda나 다른 보안 그룹에서도 참조되지 않는, 즉 실제로 사용되지 않는 상태라는 낮음 등급의 지적입니다. 이런 미사용 보안 그룹은 방치될 경우 나중에 검토 없이 지나치게 허용적인 규칙이 붙여져 의도하지 않은 접근 경로가 될 수 있고, 설정이 실제 환경과 어긋나는 원인이 됩니다. 조치로는 이 그룹이 더 이상 필요 없다면 삭제해 정리하고, 앞으로 사용할 계획이 있다면 용도와 연결 예정 대상을 기록해 두었다가 사용 시점에 규칙을 점검한 뒤 연결하면 됩니다. 심각도는 낮지만 방치하지 말고 정리하거나 관리 계획을 세우는 것이 정리 방향입니다.",
+   "sources": [
+    {
+     "source": "aws_baseline",
+     "ref": "ec2_securitygroup_not_used",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Non-default EC2 security group is in use",
+     "excerpt": "서비스: ec2 · 심각도: 낮음 설명: EC2 security groups, except default, are assessed for unused status: zero attached network interfaces, no AWS Lambda associations, and no references from other security groups. 위험: Orphaned securit",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "ec2_networkacl_allow_ingress_any_port": {
+   "explanation": "이 항목은 서브넷 경계에서 트래픽을 걸러 주는 네트워크 ACL(acl-1e3f612a9f8fe9665)의 인바운드 규칙이 인터넷 전체(0.0.0.0/0)에서 오는 접속을 모든 포트와 프로토콜에 대해 허용하고 있기 때문에 높은 위험도로 판정되었습니다. 이 상태에서는 해당 서브넷에 속한 자원 전체가 외부의 포트 스캔과 의도하지 않은 접속에 그대로 노출되며, 인터넷에 드러난 서비스의 취약점을 노리는 대표적인 초기 침투 경로가 될 수 있습니다. 네트워크 접근통제 요구사항 역시 영역 분리와 대역별 접근통제, 불필요한 포트 차단을 요구하므로 현재 설정은 이 기준에 맞지 않습니다. 조치로는 인바운드 규칙에서 모든 포트를 여는 항목을 제거하고, 실제 필요한 포트와 출발지 대역만 허용하도록 범위를 좁히면 됩니다. 해당 서브넷이 내부 전용 용도라면 인터넷에서 오는 트래픽을 애초에 받지 않도록 규칙을 다시 구성해야 합니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.6.1 네트워크 접근",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.6.1 — 네트워크 접근",
+     "excerpt": "영역: 보호대책 요구사항 > 2.6. 접근통제 인증기준: 네트워크에 대한 비인가 접근을 통제하기 위하여 IP관리, 단말인증 등 관리절차를 수립·이행하고, 업무목적 및 중요도에 따라 네트워크 분리(DMZ, 서버팜, DB존, 개발존 등)와 접근통제를 적용하여야 한다. 주요 확인사항: · 조직의 네트워크에 접근할 수 있는 모든 경로를 식별하고 접근통제 정책에 따라 내부 네트워크는 인가된 사용자만이",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1190",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1190 — 외부에 노출된 서비스 공격",
+     "excerpt": "무엇을 하는 공격인가: 인터넷에 드러난 서비스의 취약점을 찔러 침투합니다. 초기 침투에서 가장 흔한 경로입니다. 우리 설정과의 관계: 포트를 전부 열어 두거나 퍼블릭 IP를 붙이면 공격자가 찾아 볼 수 있는 면이 그만큼 넓어집니다. MITRE가 제시한 완화책: M1016 Vulnerability Scanning (취약점 스캔) · M1035 Limit Access to Resource Ove",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A05:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A05:2021 — 보안 설정 오류 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 필요 없는 기능이 켜져 있거나 기본값을 그대로 두어 생기는 문제입니다. 무엇을 하라는 것인가: 쓰지 않는 포트·기능을 닫고, 기본 계정과 기본 설정을 바꾸고, 설정이 의도대로인지 반복해서 확인하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A05:2021 — 보안 설정 오류 항목: How to Prevent Secure installation ",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "ec2_networkacl_allow_ingress_any_port",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Network ACL does not allow ingress from 0.0.0.0/0 to any port",
+     "excerpt": "서비스: ec2 · 심각도: 높음 설명: VPC network ACLs with inbound entries that permit traffic from 0.0.0.0/0 to any port (any protocol) are identified at the subnet boundary. 위험: Allowing Internet-wide ingress at the subnet layer ena",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "ec2_networkacl_allow_ingress_tcp_port_3389": {
+   "explanation": "이 Network ACL(acl-f38ad67fd4db0caee)이 3389번 포트(RDP)를 0.0.0.0/0, 즉 인터넷 전체에 열어두어 AWS 보안 기준과 ISMS-P 원격접근 통제 기준에서 중위험으로 판정되었습니다. 인터넷에 노출된 RDP는 무차별 대입 공격이나 자격증명 탈취 시 서버 장악으로 직결되므로, MITRE ATT&CK T1021.001 기법의 주요 표적이 됩니다. 보안 그룹에서 막고 있더라도 네트워크 계층에서 먼저 차단하는 것이 심층 방어 원칙에 부합합니다. 해당 ACL 인바운드 규칙에서 0.0.0.0/0 대역을 제거하고, 관리용 접근이 필요하다면 VPN이나 배스천 호스트 등 승인된 경로만 허용하도록 수정해야 합니다. 변경 후에는 해당 서브넷에 연결된 인스턴스들의 RDP 접근 경로가 의도한 대로만 열려 있는지 확인하십시오.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.6.6 원격접근 통제",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.6.6 — 원격접근 통제",
+     "excerpt": "영역: 보호대책 요구사항 > 2.6. 접근통제 인증기준: 보호구역 이외 장소에서의 정보시스템 관리 및 개인정보 처리는 원칙적으로 금지하고, 재택근무·장애대응·원격협업 등 불가피한 사유로 원격접근을 허용하는 경우 책임자 승인, 접근 단말 지정, 접근 허용범위 및 기간 설정, 강화된 인증, 구간 암호화, 접속단말 보안 (백신, 패치 등) 등 보호대책을 수립·이행하여야 한다. 주요 확인사항: · ",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1021.001",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1021.001 — 원격 서비스: 원격 데스크톱(RDP)",
+     "excerpt": "무엇을 하는 공격인가: 공격자가 훔친 계정으로 원격 데스크톱에 접속해 화면을 그대로 조작합니다. 우리 설정과의 관계: 3389 포트가 인터넷에 열려 있으면 무차별 대입의 표적이 되고, 뚫리면 서버를 직접 다루게 됩니다. MITRE가 제시한 완화책: M1035 Limit Access to Resource Over Network (네트워크를 통한 리소스 접근 제한) · M1028 Operatin",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "ec2_networkacl_allow_ingress_tcp_port_3389",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Network ACL does not allow ingress from the Internet to TCP port 3389 (RDP)",
+     "excerpt": "서비스: ec2 · 심각도: 보통 설명: VPC network ACLs with inbound rules allowing RDP on TCP 3389 from 0.0.0.0/0 are identified. Assessment focuses on subnet-level ACL entries that permit this traffic. 위험: Internet-exposed RDP enables",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "cloudtrail_multi_region_enabled_logging_management_events": {
+   "explanation": "이 항목은 이 AWS 계정에서 관리 이벤트를 기록 중인 CloudTrail trail이 하나도 발견되지 않았다는 점을 짚은 것으로, 위험도는 낮음으로 판정되었습니다. CloudTrail은 권한 변경, 네트워크 설정 수정 같은 계정 수준의 관리 작업 기록을 남기는 기본 감사 수단인데, 이것이 꺼져 있으면 누가 언제 무엇을 바꿨는지 추적할 방법이 없습니다. 로그가 처음부터 없으면 공격자가 흔적을 지울 필요조차 없어 침해를 사후에 되짚는 것이 불가능해지며, 이는 로그를 안전하게 생성·보관해야 한다는 ISMS-P의 로그 및 접속기록 관리 요구사항과도 맞지 않습니다. 또한 일부 리전에서만 로그를 켠 경우 나머지 리전의 활동이 기록에서 빠지므로, 모든 리전을 대상으로 읽기·쓰기 관리 이벤트를 기록하는 멀티 리전 trail을 생성하고 로깅이 실제로 활성화되어 있는지 확인하면 해결됩니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.9.4 로그 및 접속기록 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.9.4 — 로그 및 접속기록 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.9. 시스템 및 서비스 운영관리 인증기준: 서버, 응용프로그램, 보안시스템, 네트워크시스템 등 정보시스템에 대한 사용자 접속기록, 시스템로그, 권한부여 내역 등의 로그유형, 보존기간, 보존방법 등을 정하고 위·변조, 도난, 분실되지 않도록 안전하게 보존·관리하여야 한다. 주요 확인사항: · 서버, 응용프로그램, 보안시스템, 네트워크시스템 등 정보시스템에 대한 ",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1685.002",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1685.002 — 보안 도구 무력화: 클라우드 로그 끄기",
+     "excerpt": "무엇을 하는 공격인가: 클라우드 로깅을 끄거나 지워 자기 행적을 남기지 않습니다. 우리 설정과의 관계: 기록이 처음부터 꺼져 있으면 공격자가 지우는 수고조차 필요 없습니다. 침해를 나중에 되짚을 수단도 함께 사라집니다. MITRE가 제시한 완화책: M1018 User Account Management (사용자 계정 관리) ─── MITRE ATT&CK T1685.002 — Disable or",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A09:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A09:2021 — 로깅·모니터링 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 무슨 일이 있었는지 남지 않아 침해를 늦게 아는 문제입니다. 무엇을 하라는 것인가: 로그인·접근 실패 같은 중요한 사건을 남기고, 위변조되지 않게 보관하며, 이상 징후에 경보가 울리게 하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A09:2021 — 보안 로깅·모니터링 실패 항목: How to Prevent Developers should i",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "cloudtrail_multi_region_enabled_logging_management_events",
+     "similarity": null,
+     "title": "AWS 보안 기준 — CloudTrail trail logs management events for read and write operations",
+     "excerpt": "서비스: cloudtrail · 심각도: 낮음 설명: CloudTrail trails record management events (read and write) in every AWS region and are actively logging, using a multi-region trail or per-region coverage. 위험: Without region-wide managemen",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "iam_inline_policy_allows_privilege_escalation": {
+   "explanation": "테라폼 실행 계정인 terraform-runner에 붙은 인라인 정책 terraform-env-policy-manage에 iam:CreatePolicyVersion 권한이 포함되어 있어 높음 등급으로 판정됐습니다. 이 권한은 기존 정책의 새 버전을 만들어 기본 버전으로 교체할 수 있게 해 주는데, 교체되는 버전에 관리자 수준 권한을 담으면 계정이 스스로 권한을 끌어올릴 수 있는 대표적인 권한 상승 경로이기 때문입니다. 인라인 정책은 권한 조합으로 위험이 커지는 방식이라 개별 권한만 보면 평범해 보여도 이런 조합이 잡히면 높음으로 분류됩니다. 조치로는 이 정책에서 iam:CreatePolicyVersion을 제거하거나, 부득이하게 필요하다면 꼭 관리해야 하는 특정 정책으로만 대상을 한정해 자기 권한이 담긴 정책을 수정하지 못하도록 만들면 됩니다. 이는 특수 목적 계정에는 최소 권한만 부여하고 별도로 통제하라는 인증기준 요구와도 같은 방향입니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.5 특수 계정 및 권한 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.5 — 특수 계정 및 권한 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템 관리, 개인정보 및 중요정보 관리 등 특수 목적을 위하여 사용하는 계정 및 권한은 최소한으로 부여하고 별도로 식별하여 통제하여야 한다. 주요 확인사항: · 관리자 권한 등 특수권한은 최소한의 인원에게만 부여될 수 있도록 공식적인 권한 신청 및 승인 절차를 수립·이행하고 있는가? · 특수 목적을 위하여 부여한 계정 및",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1548",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1548 — 권한 상승 통제 우회",
+     "excerpt": "무엇을 하는 공격인가: 권한 통제를 우회해 자기 권한을 관리자 수준까지 끌어올립니다. 우리 설정과의 관계: 정책이 권한 부여·역할 변경을 허용하면 낮은 권한으로 시작해도 결국 전체를 쥘 수 있습니다. MITRE가 제시한 완화책: M1052 User Account Control (사용자 계정 컨트롤) · M1028 Operating System Configuration (운영체제 설정) · M",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A01:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A01:2021 — 취약한 접근 통제 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 권한이 없어야 할 대상이 자원에 닿는 문제입니다. 무엇을 하라는 것인가: 기본을 거부로 두고 꼭 필요한 것만 허용하며, 권한 검사를 한곳에서 강제하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A01:2021 — 취약한 접근 통제 항목: How to Prevent Access control is only effective in trusted s",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_inline_policy_allows_privilege_escalation",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM inline policy does not allow privilege escalation",
+     "excerpt": "서비스: iam · 심각도: 높음 설명: IAM inline policies are evaluated for permission combinations that enable privilege escalation, such as sts:AssumeRole, iam:PassRole, attaching/editing policies, or broad wildcards. The result high",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "iam_password_policy_expires_passwords_within_90_days_or_less": {
+   "explanation": "이 항목은 IAM 계정 비밀번호 정책에 만료 기간이 설정되어 있지 않아 보통 등급으로 판정되었습니다. 만료 설정이 없으면 오래된 비밀번호가 무기한 유효해지므로, 유출되거나 추측된 비밀번호를 이용한 무차별 대입·자격 증명 재사용 공격에 계속 노출됩니다. 이는 ISMS-P 인증기준의 비밀번호 관리절차 수립·이행 요구사항과도 직결되는 부분입니다. 조치는 IAM 비밀번호 정책에서 비밀번호 만료를 활성화하고 만료 기간을 90일 이하로 지정하는 것입니다. 정책 적용 후 콘솔 사용자가 주기적으로 비밀번호를 변경하게 되니, 해당 사용자들에게 변경 일정을 미리 안내해두면 혼란을 줄일 수 있습니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.4 비밀번호 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.4 — 비밀번호 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 법적 요구사항, 외부 위협요인 등을 고려하여 정보시스템 사용자 및 고객, 회원 등 정보주체 (이용자)가 사용하는 비밀번호 관리절차를 수립·이행하여야 한다. 주요 확인사항: · 정보시스템에 대한 안전한 사용자 비밀번호 관리절차 및 작성규칙을 수립·이행하고 있는가? · 정보주체(이용자)가 안전한 비밀번호를 이용할 수 있도록 비밀번",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1110",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1110 — 무차별 대입",
+     "excerpt": "무엇을 하는 공격인가: 비밀번호를 반복해서 찍어 맞힙니다. 흔한 비밀번호를 여러 계정에 돌려 보는 방식도 씁니다. 우리 설정과의 관계: 길이·복잡도·재사용 제한이 느슨하면 시도 횟수 안에 맞을 확률이 올라갑니다. MITRE가 제시한 완화책: M1027 Password Policies (비밀번호 정책) · M1018 User Account Management (사용자 계정 관리) · M1032",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_password_policy_expires_passwords_within_90_days_or_less",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM account password policy enforces password expiration within 90 days or less",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM account password policy sets a password expiration period for IAM user console logins; configuration is aligned when rotation is enabled and set to <= 90 days. 위험: Without rotation, stale passw",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "iam_password_policy_lowercase": {
+   "explanation": "이 항목은 특정 자원이 노출된 것이 아니라 계정 전체에 적용되는 IAM 비밀번호 정책에 소문자 포함 요건이 빠져 있다는 점을 걸러낸 것으로, 설정 강도 문제라는 성격 때문에 낮은 위험도로 판정되었습니다. 소문자 사용이 강제되지 않으면 비밀번호 조합의 경우의 수가 줄어들어 무차별 대입이나 같은 비밀번호를 여러 계정에 돌려 시도하는 공격이 성공할 확률이 높아지고, 이는 비밀번호 관리 절차를 수립·이행하라는 우리 인증 기준 요구와도 맞지 않습니다. 조치는 간단합니다. IAM 비밀번호 정책 설정에서 소문자 요구 옵션을 켜면 되고, 계정 설정 화면이나 정책 수정으로 바로 반영할 수 있습니다. 이때 최소 길이나 숫자·특수문자 요구 같은 다른 복잡도 항목도 함께 점검해 두면 같은 유형의 지적을 반복하지 않을 수 있습니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.4 비밀번호 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.4 — 비밀번호 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 법적 요구사항, 외부 위협요인 등을 고려하여 정보시스템 사용자 및 고객, 회원 등 정보주체 (이용자)가 사용하는 비밀번호 관리절차를 수립·이행하여야 한다. 주요 확인사항: · 정보시스템에 대한 안전한 사용자 비밀번호 관리절차 및 작성규칙을 수립·이행하고 있는가? · 정보주체(이용자)가 안전한 비밀번호를 이용할 수 있도록 비밀번",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1110",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1110 — 무차별 대입",
+     "excerpt": "무엇을 하는 공격인가: 비밀번호를 반복해서 찍어 맞힙니다. 흔한 비밀번호를 여러 계정에 돌려 보는 방식도 씁니다. 우리 설정과의 관계: 길이·복잡도·재사용 제한이 느슨하면 시도 횟수 안에 맞을 확률이 올라갑니다. MITRE가 제시한 완화책: M1027 Password Policies (비밀번호 정책) · M1018 User Account Management (사용자 계정 관리) · M1032",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_password_policy_lowercase",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM password policy requires at least one lowercase letter",
+     "excerpt": "서비스: iam · 심각도: 낮음 설명: IAM password policy requires at least one lowercase character in user passwords via the Require lowercase setting 위험: Without a lowercase requirement, passwords have reduced entropy, making brute f",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "iam_password_policy_symbol": {
+   "explanation": "이 건은 AWS 계정의 IAM 비밀번호 정책에 특수문자 포함 요건이 설정되어 있지 않아 보통 등급으로 판정되었습니다. 특수문자를 강제하지 않으면 비밀번호 조합의 경우의 수가 줄어 콘솔 로그인을 노린 무차별 대입이나 자격 증명 채우기 공격이 성공할 확률이 높아지고, 침해된 IAM 사용자가 계정 안의 리소스를 임의로 수정할 수 있게 됩니다. ISMS-P 인증기준의 비밀번호 관리 항목 역시 안전한 비밀번호 작성규칙을 수립해 이행할 것을 요구하므로, 복잡도 요건이 빠진 현재 상태는 인증 심사에서도 지적될 수 있는 부분입니다. 조치는 IAM 계정 비밀번호 정책 설정에서 '영숫자 외 문자(특수문자) 하나 이상 필요' 규칙을 활성화하는 것이며, 여기에 다중 인증을 함께 적용하면 같은 위험을 더 낮출 수 있습니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.4 비밀번호 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.4 — 비밀번호 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 법적 요구사항, 외부 위협요인 등을 고려하여 정보시스템 사용자 및 고객, 회원 등 정보주체 (이용자)가 사용하는 비밀번호 관리절차를 수립·이행하여야 한다. 주요 확인사항: · 정보시스템에 대한 안전한 사용자 비밀번호 관리절차 및 작성규칙을 수립·이행하고 있는가? · 정보주체(이용자)가 안전한 비밀번호를 이용할 수 있도록 비밀번",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1110",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1110 — 무차별 대입",
+     "excerpt": "무엇을 하는 공격인가: 비밀번호를 반복해서 찍어 맞힙니다. 흔한 비밀번호를 여러 계정에 돌려 보는 방식도 씁니다. 우리 설정과의 관계: 길이·복잡도·재사용 제한이 느슨하면 시도 횟수 안에 맞을 확률이 올라갑니다. MITRE가 제시한 완화책: M1027 Password Policies (비밀번호 정책) · M1018 User Account Management (사용자 계정 관리) · M1032",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_password_policy_symbol",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM password policy requires at least one symbol",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM account password policy includes the Require at least one non-alphanumeric character rule for IAM user passwords 위험: Missing a symbol requirement lowers password entropy, increasing success of ",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "iam_password_policy_uppercase": {
+   "explanation": "현재 IAM 비밀번호 정책에 대문자 포함 규칙이 빠져 있어 비밀번호 복잡도가 낮아지고, 무차별 대입이나 자격 증명 재사용 공격에 취약해집니다. ISMS-P 인증기준과 AWS 보안 기준 모두 안전한 비밀번호 작성 규칙 수립·이행을 요구하며, MITRE ATT&CK와 OWASP 역시 복잡도 정책을 무차별 대입 방어의 핵심 완화책으로 제시합니다. 콘솔 로그인 비밀번호에 대문자 필수 규칙을 활성화하면 엔트로피가 높아져 공격 성공 확률을 크게 낮출 수 있습니다. 정책 변경을 적용하면 신규 비밀번호부터 규칙이 강제되므로 기존 사용자는 다음 변경 주기에 맞춰 자연스럽게 준수하게 됩니다. 관리 콘솔 또는 IaC에서 `RequireUppercaseCharacters`를 `true`로 설정하면 이 항목은 해소됩니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.4 비밀번호 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.4 — 비밀번호 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 법적 요구사항, 외부 위협요인 등을 고려하여 정보시스템 사용자 및 고객, 회원 등 정보주체 (이용자)가 사용하는 비밀번호 관리절차를 수립·이행하여야 한다. 주요 확인사항: · 정보시스템에 대한 안전한 사용자 비밀번호 관리절차 및 작성규칙을 수립·이행하고 있는가? · 정보주체(이용자)가 안전한 비밀번호를 이용할 수 있도록 비밀번",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1110",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1110 — 무차별 대입",
+     "excerpt": "무엇을 하는 공격인가: 비밀번호를 반복해서 찍어 맞힙니다. 흔한 비밀번호를 여러 계정에 돌려 보는 방식도 씁니다. 우리 설정과의 관계: 길이·복잡도·재사용 제한이 느슨하면 시도 횟수 안에 맞을 확률이 올라갑니다. MITRE가 제시한 완화책: M1027 Password Policies (비밀번호 정책) · M1018 User Account Management (사용자 계정 관리) · M1032",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_password_policy_uppercase",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM password policy requires at least one uppercase letter",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM account password policy enforces the presence of at least one uppercase letter (A-Z) in IAM user passwords. *This evaluates whether the uppercase complexity rule is enabled for console password",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_policy_attached_only_to_group_or_roles": {
+   "explanation": "이 항목은 IAM 사용자에게 정책을 그룹이나 역할을 통하지 않고 직접 연결하지 말라는 점검에서, console-automation 사용자에게 인라인 정책 SG+PLUS가 직접 붙어 있는 것이 확인되어 낮음 등급으로 표시된 것입니다. 권한을 개별 사용자에게 직접 붙이면 권한 관리가 계정마다 흩어져 중앙 통제가 어려워지고, 역할 변경이나 퇴사 시 권한 회수가 누락되기 쉬워 불필요한 권한이 남는 문제가 생깁니다. 이는 접근권한을 업무에 필요한 최소한으로 부여하고 등록·변경·말소 절차로 관리하라는 사용자 계정 관리 요구와도 같은 맥락입니다. 조치로는 SG+PLUS 정책을 같은 권한이 필요한 사용자들이 속한 IAM 그룹에 연결하고 console-automation을 그 그룹에 넣은 뒤, 사용자에게 직접 붙은 인라인 정책을 제거하면 됩니다. 자동화 목적의 계정이라면 그룹 대신 전용 역할을 만들어 맡기는 방법도 검토할 수 있습니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.1 사용자 계정 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.1 — 사용자 계정 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템과 개인정보 및 중요정보에 대한 비인가 접근을 통제하고 업무 목적에 따른 접근권한을 최소한으로 부여할 수 있도록 사용자 등록·해지 및 접근권한 부여·변경·말소 절차를 수립·이행하고, 사용자 등록 및 권한부여 시 사용자에게 보안책임이 있음을 규정화하고 인식시켜야 한다. 주요 확인사항: · 정보시스템과 개인정보 및 중요정",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_policy_attached_only_to_group_or_roles",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM user has no inline or attached policies",
+     "excerpt": "서비스: iam · 심각도: 낮음 설명: IAM users have identity-based policies attached directly (managed or inline) instead of inheriting permissions via groups or roles. 위험: Directly attached user policies hinder centralized control an",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "iam_rotate_access_key_90_days": {
+   "explanation": "console-automation 사용자의 액세스 키 1이 116일 동안 교체되지 않아 90일 주기 교체 기준을 위반했습니다. 장기간 사용된 키는 유출 시 공격자가 유효한 자격 증명으로 API를 호출할 수 있는 창구를 넓혀 줍니다. 이는 ISMS-P 비밀번호 관리 기준의 인증 수단 안전 관리 요구사항과 MITRE ATT&CK의 클라우드 계정 악용 기법 대응 원칙에도 어긋납니다. 즉시 새 액세스 키를 발급해 적용한 뒤 기존 키를 비활성화하고, 향후 자동 교체 또는 주기적 점검 체계를 마련해야 합니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.4 비밀번호 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.4 — 비밀번호 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 법적 요구사항, 외부 위협요인 등을 고려하여 정보시스템 사용자 및 고객, 회원 등 정보주체 (이용자)가 사용하는 비밀번호 관리절차를 수립·이행하여야 한다. 주요 확인사항: · 정보시스템에 대한 안전한 사용자 비밀번호 관리절차 및 작성규칙을 수립·이행하고 있는가? · 정보주체(이용자)가 안전한 비밀번호를 이용할 수 있도록 비밀번",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1078.004",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1078.004 — 유효 계정 악용: 클라우드 계정",
+     "excerpt": "무엇을 하는 공격인가: 훔치거나 주운 클라우드 계정으로 정상 사용자처럼 로그인합니다. 침입 흔적이 정상 접속과 구별되지 않습니다. 우리 설정과의 관계: MFA가 없거나 오래된 액세스 키가 남아 있으면 자격증명 하나로 그대로 들어옵니다. MITRE가 제시한 완화책: M1017 User Training (사용자 교육) · M1027 Password Policies (비밀번호 정책) · M1018",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_rotate_access_key_90_days",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM user does not have active access keys older than 90 days",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM user access keys are assessed via the credential report. For each active key, the last_rotated timestamp is compared to 90 days; keys exceeding this age are identified. Users without keys or wi",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "ec2_networkacl_allow_ingress_tcp_port_22": {
+   "explanation": "네트워크 ACL 'acl-f38ad67fd4db0caee'가 SSH 포트 22를 인터넷 전체(0.0.0.0/0)에 개방하고 있어 외부에서 자유롭게 접속을 시도할 수 있는 상태입니다. 이는 ISMS-P 원격접근 통제 기준과 AWS 보안 권고에 어긋나며, 자격증명 탈취나 무차별 대입 공격 시 서버가 직접 노출될 위험이 있습니다. MITRE ATT&CK 관점에서도 SSH 공개는 측면 이동의 시발점이 될 수 있어 방어 깊이를 약화시킵니다. 해당 규칙을 삭제하거나 신뢰할 수 있는 관리용 IP 대역(예: 베스천 호스트, VPN 게이트웨이)으로만 한정하고, 원격 관리는 세션 매니저나 MFA가 적용된 베스천을 통해 수행하도록 전환해야 합니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.6.6 원격접근 통제",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.6.6 — 원격접근 통제",
+     "excerpt": "영역: 보호대책 요구사항 > 2.6. 접근통제 인증기준: 보호구역 이외 장소에서의 정보시스템 관리 및 개인정보 처리는 원칙적으로 금지하고, 재택근무·장애대응·원격협업 등 불가피한 사유로 원격접근을 허용하는 경우 책임자 승인, 접근 단말 지정, 접근 허용범위 및 기간 설정, 강화된 인증, 구간 암호화, 접속단말 보안 (백신, 패치 등) 등 보호대책을 수립·이행하여야 한다. 주요 확인사항: · ",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1021.004",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1021.004 — 원격 서비스: SSH",
+     "excerpt": "무엇을 하는 공격인가: 공격자가 훔친 계정으로 SSH에 로그인해 다른 서버로 옮겨 다닙니다. 우리 설정과의 관계: SSH 포트가 인터넷에 열려 있으면 자격증명만 손에 넣으면 바로 들어올 수 있습니다. MITRE가 제시한 완화책: M1018 User Account Management (사용자 계정 관리) · M1032 Multi-factor Authentication (다중 인증(MFA)) ·",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "ec2_networkacl_allow_ingress_tcp_port_22",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Network ACL does not allow ingress from the Internet to TCP port 22 (SSH)",
+     "excerpt": "서비스: ec2 · 심각도: 보통 설명: VPC network ACLs are evaluated for inbound rules that permit 0.0.0.0/0 to access SSH on TCP 22 at the subnet boundary. 위험: An ACL allowing Internet-wide SSH erodes defense in depth. Systems reachab",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_password_policy_minimum_length_14": {
+   "explanation": "현재 IAM 비밀번호 정책이 최소 14자 이상을 요구하지 않도록 설정되어 있어 규칙 엔진이 중간 위험으로 판정했습니다. 비밀번호 길이가 짧으면 무차별 대입이나 자격 증명 채우기 공격 성공 확률이 높아지고, 콘솔 접근 권한 탈취 시 횡적 이동과 데이터 유출로 이어질 수 있습니다. ISMS-P 인증기준 2.5.4에서도 법적 요구사항과 위협을 고려한 안전한 비밀번호 작성 규칙 수립과 이행을 요구하고 있습니다. 따라서 IAM 콘솔이나 CLI에서 비밀번호 정책의 최소 길이 항목을 14자 이상으로 변경하여 적용하면 이 항목은 해소됩니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.4 비밀번호 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.4 — 비밀번호 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 법적 요구사항, 외부 위협요인 등을 고려하여 정보시스템 사용자 및 고객, 회원 등 정보주체 (이용자)가 사용하는 비밀번호 관리절차를 수립·이행하여야 한다. 주요 확인사항: · 정보시스템에 대한 안전한 사용자 비밀번호 관리절차 및 작성규칙을 수립·이행하고 있는가? · 정보주체(이용자)가 안전한 비밀번호를 이용할 수 있도록 비밀번",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1110",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1110 — 무차별 대입",
+     "excerpt": "무엇을 하는 공격인가: 비밀번호를 반복해서 찍어 맞힙니다. 흔한 비밀번호를 여러 계정에 돌려 보는 방식도 씁니다. 우리 설정과의 관계: 길이·복잡도·재사용 제한이 느슨하면 시도 횟수 안에 맞을 확률이 올라갑니다. MITRE가 제시한 완화책: M1027 Password Policies (비밀번호 정책) · M1018 User Account Management (사용자 계정 관리) · M1032",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_password_policy_minimum_length_14",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM password policy requires passwords to be at least 14 characters long",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM password policy is assessed for the minimum password length setting, confirming it meets >= 14 characters for IAM console users. 위험: Low minimum length reduces entropy, easing brute force and c",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_policy_allows_privilege_escalation": {
+   "explanation": "QA 환경용으로 만든 고객 관리형 정책 team-qa-access에 EC2 인스턴스 속성 수정, 시작 템플릿 생성·수정, 인스턴스 시작·중지 권한이 함께 들어 있어서 높음 등급으로 판정되었습니다. 이 조합은 이 정책을 가진 주체가 실행 중이거나 새로 띄우는 인스턴스에 더 높은 권한의 역할을 붙일 수 있게 해주는 대표적인 권한 상승 경로로, 낮은 권한으로 시작해도 결국 관리자 수준 권한을 얻을 수 있습니다. 이는 권한을 최소한으로 부여하고 특수 권한을 별도로 통제하라는 인증 기준 요구와도 어긋나는 상태입니다. QA 운영에 실제로 필요한 작업만 남기고 인스턴스 속성 수정과 시작 템플릿 변경 권한을 정책에서 제거하고, 부득이하게 필요하다면 대상 리소스와 조건을 한정해 권한 범위를 좁히면 해결됩니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.5 특수 계정 및 권한 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.5 — 특수 계정 및 권한 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템 관리, 개인정보 및 중요정보 관리 등 특수 목적을 위하여 사용하는 계정 및 권한은 최소한으로 부여하고 별도로 식별하여 통제하여야 한다. 주요 확인사항: · 관리자 권한 등 특수권한은 최소한의 인원에게만 부여될 수 있도록 공식적인 권한 신청 및 승인 절차를 수립·이행하고 있는가? · 특수 목적을 위하여 부여한 계정 및",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1548",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1548 — 권한 상승 통제 우회",
+     "excerpt": "무엇을 하는 공격인가: 권한 통제를 우회해 자기 권한을 관리자 수준까지 끌어올립니다. 우리 설정과의 관계: 정책이 권한 부여·역할 변경을 허용하면 낮은 권한으로 시작해도 결국 전체를 쥘 수 있습니다. MITRE가 제시한 완화책: M1052 User Account Control (사용자 계정 컨트롤) · M1028 Operating System Configuration (운영체제 설정) · M",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A01:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A01:2021 — 취약한 접근 통제 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 권한이 없어야 할 대상이 자원에 닿는 문제입니다. 무엇을 하라는 것인가: 기본을 거부로 두고 꼭 필요한 것만 허용하며, 권한 검사를 한곳에서 강제하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A01:2021 — 취약한 접근 통제 항목: How to Prevent Access control is only effective in trusted s",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_policy_allows_privilege_escalation",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Customer managed IAM policy does not allow actions that can lead to privilege escalation",
+     "excerpt": "서비스: iam · 심각도: 높음 설명: Customer-managed IAM policies are evaluated for permissions that enable privilege escalation, including creating or updating policies, altering role trust, attaching higher-privilege policies, or u",
+     "note": null
+    }
+   ],
+   "model": "z-ai/glm-5.3-flash"
+  },
+  "iam_support_role_created": {
+   "explanation": "이번 점검에서는 AWS 지원 센터 전용 역할을 위한 AWSSupportAccess 관리형 정책이 연결된 IAM 역할이 하나도 없는 것으로 확인되었습니다. 전용 지원 역할이 없으면 장애 발생 시 지원 케이스 생성과 에스컬레이션이 지연될 수 있고, 팀원들이 관리자나 루트 자격 증명을 써서 사고 영향 범위가 커질 우려가 있습니다. 따라서 AWS 지원 업무용으로만 쓸 전용 IAM 역할을 하나 만들고 거기에 AWSSupportAccess 정책을 연결해 두면 이 항목은 해소됩니다.",
+   "sources": [
+    {
+     "source": "aws_baseline",
+     "ref": "iam_support_role_created",
+     "similarity": null,
+     "title": "AWS 보안 기준 — At least one IAM role has the AWSSupportAccess managed policy attached",
+     "excerpt": "서비스: iam · 심각도: 낮음 설명: Presence of an IAM role that has the AWS managed AWSSupportAccess policy attached, designating a support role for interacting with AWS Support Center and related tooling. 위험: Without a dedicated su",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_user_access_not_stale_to_bedrock": {
+   "explanation": "이번 점검은 IAM 사용자 kim.dev에게 Bedrock 권한이 부여되어 있으나 한 번도 사용된 적이 없어 불필요한 권한이 남아 있는 상태로 판단되었습니다. ISMS-P 인증기준 2.5.6에 따라 접근권한은 주기적으로 검토하여 적정성을 유지해야 하며, 사용 이력이 없는 권한은 최소 권한 원칙에 위배되어 자격증명 탈취 시 피해 범위를 키울 수 있습니다. AWS 보안 기준 역시 60일 이상 미사용 또는 미사용 권한을 정기적으로 점검해 회수하도록 권고하고 있습니다. 따라서 kim.dev 계정의 Bedrock 권한을 제거하거나, 업무상 필요하다면 최근 사용 이력을 확인해 권한 유지 여부를 재결정해야 합니다. 권한 회수 후에는 변경 이력을 남겨 향후 검토 근거로 삼으시기 바랍니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.6 접근권한 검토",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.6 — 접근권한 검토",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템과 개인정보 및 중요정보에 접근하는 사용자 계정의 등록·이용·삭제 및 접근권한의 부여·변경·삭제 이력을 남기고 주기적으로 검토하여 적정성 여부를 점검하여야 한다. 주요 확인사항: · 정보시스템과 개인정보 및 중요정보에 대한 사용자 계정 및 접근권한 생성·등록·부여·이용·변경·말소 등의 이력을 남기고 있는가? · 정보시",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_user_access_not_stale_to_bedrock",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Regular Bedrock access ensures IAM users retain only actively used permissions",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM users granted Bedrock permissions are evaluated for recent service usage. Users whose last Bedrock access exceeds the configured threshold (default 60 days) or that have never accessed Bedrock ",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_user_access_not_stale_to_sagemaker": {
+   "explanation": "IAM 사용자 'terraform-runner'에게 SageMaker 권한이 부여되어 있으나 한 번도 사용된 적이 없어 권한이 방치된 상태입니다. 사용하지 않는 권한은 자격 증명이 유출되었을 때 공격자가 악용할 수 있는 범위를 넓히므로 최소 권한 원칙과 접근권한 주기 검토 기준에 어긋납니다. 해당 사용자의 작업에 SageMaker가 필요하지 않다면 관련 정책을 분리하거나 권한을 회수하여 불필요한 접근 경로를 차단해야 합니다. 향후 필요 시점에 다시 부여하는 방식으로 운영하면 권한 오남용 위험을 줄일 수 있습니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.6 접근권한 검토",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.6 — 접근권한 검토",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템과 개인정보 및 중요정보에 접근하는 사용자 계정의 등록·이용·삭제 및 접근권한의 부여·변경·삭제 이력을 남기고 주기적으로 검토하여 적정성 여부를 점검하여야 한다. 주요 확인사항: · 정보시스템과 개인정보 및 중요정보에 대한 사용자 계정 및 접근권한 생성·등록·부여·이용·변경·말소 등의 이력을 남기고 있는가? · 정보시",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_user_access_not_stale_to_sagemaker",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Regular SageMaker access ensures IAM users retain only actively used permissions",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM users granted SageMaker permissions are evaluated for recent service usage. Users whose last SageMaker access exceeds the configured threshold (default 90 days) or that have never accessed Sage",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_user_administrator_access_policy": {
+   "explanation": "IAM 사용자 'kim.dev'에게 AWS 관리형 정책인 AdministratorAccess가 직접 연결되어 있어, 장수명 자격 증명이 탈취될 경우 전체 리소스에 대한 완전한 제어권을 공격자에게 넘겨주게 됩니다. 이는 최소 권한 원칙과 특수 권한 계정의 별도 통제 요구사항에 위배되며, 권한 상승 공격의 표적이 되기 쉬운 구성입니다. 해당 정책을 사용자에서 분리하고, 업무에 필요한 최소한의 권한만 가진 커스텀 정책이나 역할을 부여하도록 변경해야 합니다. 관리자 작업이 반드시 필요하다면 역할 전환(AssumeRole) 방식에 MFA와 승인 절차를 결합해 일시적으로 권한을 상승시키는 방식으로 대체하십시오.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.5 특수 계정 및 권한 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.5 — 특수 계정 및 권한 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템 관리, 개인정보 및 중요정보 관리 등 특수 목적을 위하여 사용하는 계정 및 권한은 최소한으로 부여하고 별도로 식별하여 통제하여야 한다. 주요 확인사항: · 관리자 권한 등 특수권한은 최소한의 인원에게만 부여될 수 있도록 공식적인 권한 신청 및 승인 절차를 수립·이행하고 있는가? · 특수 목적을 위하여 부여한 계정 및",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1548",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1548 — 권한 상승 통제 우회",
+     "excerpt": "무엇을 하는 공격인가: 권한 통제를 우회해 자기 권한을 관리자 수준까지 끌어올립니다. 우리 설정과의 관계: 정책이 권한 부여·역할 변경을 허용하면 낮은 권한으로 시작해도 결국 전체를 쥘 수 있습니다. MITRE가 제시한 완화책: M1052 User Account Control (사용자 계정 컨트롤) · M1028 Operating System Configuration (운영체제 설정) · M",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A01:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A01:2021 — 취약한 접근 통제 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 권한이 없어야 할 대상이 자원에 닿는 문제입니다. 무엇을 하라는 것인가: 기본을 거부로 두고 꼭 필요한 것만 허용하며, 권한 검사를 한곳에서 강제하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A01:2021 — 취약한 접근 통제 항목: How to Prevent Access control is only effective in trusted s",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_user_administrator_access_policy",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM user does not have AdministratorAccess policy attached",
+     "excerpt": "서비스: iam · 심각도: 치명적 설명: IAM users are evaluated for a direct attachment of the AWS managed policy AdministratorAccess. The finding identifies identities where this policy appears among the user's attached policies. 위험: A",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_user_hardware_mfa_enabled": {
+   "explanation": "IAM 사용자 'kim.dev'에게 어떤 형태의 MFA도 등록되어 있지 않아 비밀번호만으로 콘솔과 API 접근이 가능한 상태입니다. 이는 ISMS-P 2.5.3 기준이 요구하는 안전한 인증 절차와 다중 인증 적용 요건을 충족하지 못합니다. MFA가 없으면 자격증명 탈취나 무차별 대입 공격 시 추가 방어막 없이 계정이 장악될 위험이 큽니다. AWS 보안 기준은 피싱이나 SIM 스왑에 강한 하드웨어 MFA(보안 키) 사용을 권고하므로 가상 MFA가 아닌 물리 토큰을 등록해야 합니다. 해당 사용자에게 하드웨어 MFA 디바이스를 할당하고 로그인 시 필수로 동작하도록 설정하면 이 항목은 해소됩니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.3 사용자 인증",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.3 — 사용자 인증",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템과 개인정보 및 중요정보에 대한 사용자의 접근은 안전한 인증절차와 필요에 따라 강화된 인증방식을 적용하여야 한다. 또한 로그인 횟수 제한, 불법 로그인 시도 경고 등 비인가자 접근 통제방안을 수립·이행하여야 한다. 주요 확인사항: · 정보시스템 및 개인정보처리시스템에 대한 접근은 사용자 인증, 로그인 횟수 제한, 불법",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1078.004",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1078.004 — 유효 계정 악용: 클라우드 계정",
+     "excerpt": "무엇을 하는 공격인가: 훔치거나 주운 클라우드 계정으로 정상 사용자처럼 로그인합니다. 침입 흔적이 정상 접속과 구별되지 않습니다. 우리 설정과의 관계: MFA가 없거나 오래된 액세스 키가 남아 있으면 자격증명 하나로 그대로 들어옵니다. MITRE가 제시한 완화책: M1017 User Training (사용자 교육) · M1027 Password Policies (비밀번호 정책) · M1018",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_user_hardware_mfa_enabled",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM user has hardware MFA enabled",
+     "excerpt": "서비스: iam · 심각도: 높음 설명: IAM users are evaluated for hardware MFA enrollment, identifying physical tokens or security keys and distinguishing them from *virtual* or *SMS* MFA, as well as users without any MFA. 위험: Without ",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_avoid_root_usage": {
+   "explanation": "이번 점검에서 루트 계정이 1일 전에 콘솔 또는 프로그래밍 방식으로 접속한 기록이 확인되어 높음 등급으로 판정되었습니다. 루트 계정은 모든 권한을 가지므로 일상적으로 사용될 경우 자격증명 유출 시 데이터 유출, 정책 변경, 자원 삭제 등 피해 범위가 전체 계정으로 확대됩니다. ISMS-P 인증기준 2.5.5에 따라 특수 목적 계정인 루트 계정은 별도 식별·통제하고 최소한의 인원만 사용하도록 관리해야 합니다. 루트 계정에는 MFA를 활성화하고 액세스 키를 삭제한 뒤, 일상 작업은 최소 권한을 가진 IAM 사용자나 역할로 전환하여 수행해야 합니다. CloudTrail로 루트 계정 활동을 지속 모니터링하여 비정상 접속을 조기에 탐지할 수 있도록 조치하십시오.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.5 특수 계정 및 권한 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.5 — 특수 계정 및 권한 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템 관리, 개인정보 및 중요정보 관리 등 특수 목적을 위하여 사용하는 계정 및 권한은 최소한으로 부여하고 별도로 식별하여 통제하여야 한다. 주요 확인사항: · 관리자 권한 등 특수권한은 최소한의 인원에게만 부여될 수 있도록 공식적인 권한 신청 및 승인 절차를 수립·이행하고 있는가? · 특수 목적을 위하여 부여한 계정 및",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1078.004",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1078.004 — 유효 계정 악용: 클라우드 계정",
+     "excerpt": "무엇을 하는 공격인가: 훔치거나 주운 클라우드 계정으로 정상 사용자처럼 로그인합니다. 침입 흔적이 정상 접속과 구별되지 않습니다. 우리 설정과의 관계: MFA가 없거나 오래된 액세스 키가 남아 있으면 자격증명 하나로 그대로 들어옵니다. MITRE가 제시한 완화책: M1017 User Training (사용자 교육) · M1027 Password Policies (비밀번호 정책) · M1018",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_avoid_root_usage",
+     "similarity": null,
+     "title": "AWS 보안 기준 — AWS account root user has not been used in the last day",
+     "excerpt": "서비스: iam · 심각도: 높음 설명: AWS IAM root user activity is assessed by inspecting last-used timestamps for the root password and access keys. The finding indicates when the root identity has been used recently for console or p",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_role_access_not_stale_to_bedrock": {
+   "explanation": "AWS 서비스 연결 역할인 AWSServiceRoleForSupport에 Bedrock 권한이 부여되어 있으나 한 번도 사용된 적이 없어 불필요한 권한이 남아 있는 상태입니다. 이러한 미사용 권한은 자격 증명이 탈취되었을 때 공격자가 Bedrock 서비스까지 접근할 수 있는 경로를 넓히므로 위험도를 높입니다. ISMS-P 인증기준에 따라 주기적인 권한 검토 시 과다 부여된 권한으로 식별되어 조치 대상이 됩니다. 해당 역할이 실제로 Bedrock을 사용할 계획이 없다면 권한을 회수하고, 사용 예정이라면 접근 이력이 남도록 테스트나 실제 호출을 통해 용도를 입증해야 합니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.6 접근권한 검토",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.6 — 접근권한 검토",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템과 개인정보 및 중요정보에 접근하는 사용자 계정의 등록·이용·삭제 및 접근권한의 부여·변경·삭제 이력을 남기고 주기적으로 검토하여 적정성 여부를 점검하여야 한다. 주요 확인사항: · 정보시스템과 개인정보 및 중요정보에 대한 사용자 계정 및 접근권한 생성·등록·부여·이용·변경·말소 등의 이력을 남기고 있는가? · 정보시",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_role_access_not_stale_to_bedrock",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Regular Bedrock access ensures IAM roles retain only actively used permissions",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM roles granted Bedrock permissions are evaluated for recent service usage. Roles whose last Bedrock access exceeds the configured threshold (default 60 days) or that have never accessed Bedrock ",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_user_with_temporary_credentials": {
+   "explanation": "IAM 사용자 'console-automation'이 IAM과 STS 외의 서비스에 접근할 수 있는 장기 자격 증명을 보유하고 있어, 정적 키가 유출될 경우 공격자가 네트워크 외부에서 지속적으로 API를 호출하며 데이터를 유출하거나 권한을 변경할 위험이 높습니다. ISMS-P 2.5.1 기준에 따라 업무 목적에 맞는 최소 권한 원칙과 접근통제 절차를 적용하려면, 해당 사용자에게 발급된 장기 액세스 키를 폐기하고 필요한 작업은 임시 자격 증명을 발급받는 역할 전환 방식이나 IAM 역할로 대체해야 합니다. 자동화 용도라면 인스턴스 프로파일이나 워크로드 아이덴티티 연동을 통해 자격 증명 없이 권한을 위임받도록 구성하는 것이 적절합니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.1 사용자 계정 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.1 — 사용자 계정 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템과 개인정보 및 중요정보에 대한 비인가 접근을 통제하고 업무 목적에 따른 접근권한을 최소한으로 부여할 수 있도록 사용자 등록·해지 및 접근권한 부여·변경·말소 절차를 수립·이행하고, 사용자 등록 및 권한부여 시 사용자에게 보안책임이 있음을 규정화하고 인식시켜야 한다. 주요 확인사항: · 정보시스템과 개인정보 및 중요정",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_user_with_temporary_credentials",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM user does not use long-lived credentials to access services other than IAM or STS",
+     "excerpt": "서비스: iam · 심각도: 높음 설명: IAM users are assessed for activity using long-lived access keys. Use of static credentials to access services other than IAM or STS indicates reliance on permanent keys instead of temporary role-b",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "vpc_different_regions": {
+   "explanation": "현재 신청 계정의 VPC가 단일 리전에만 모여 있어 가용성과 복원력이 떨어지는 상태로 판정되었습니다. 리전 단위 장애나 네트워크 설정 오류 발생 시 전체 서비스 중단으로 이어질 위험이 있습니다. 비즈니스 연속성을 위해 주요 워크로드를 다른 리전에도 분산 배치하고 재해 복구 구성을 갖춰야 합니다. 멀티 리전 아키텍처로 전환할 때 데이터 동기화와 라우팅 정책을 우리 네트워크 설계에 맞춰 검토하시기 바랍니다.",
+   "sources": [
+    {
+     "source": "aws_baseline",
+     "ref": "vpc_different_regions",
+     "similarity": null,
+     "title": "AWS 보안 기준 — VPCs are present in more than one region",
+     "excerpt": "서비스: vpc · 심각도: 보통 설명: Non-default VPCs are evaluated across the account to determine whether they exist in more than one region. The result reflects if your custom network topology is regionally distributed or concentra",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_password_policy_number": {
+   "explanation": "현재 IAM 비밀번호 정책에 숫자 포함 규칙이 없어 무차별 대입 공격 시 비밀번호가 유추될 가능성이 높습니다. ISMS-P 인증기준 2.5.4와 AWS 보안 기준 모두 비밀번호 복잡도 강화를 요구하고 있으며, 숫자 미포함 시 엔트로피가 낮아져 자격 증명 탈취 위험이 커집니다. MITRE ATT&CK T1110과 OWASP A07 역시 복잡도 정책 부재를 주요 취약점으로 지적합니다. 콘솔에서 IAM 비밀번호 정책을 편집해 '최소 하나의 숫자 필요' 옵션을 활성화하면 이 항목은 해소됩니다. 적용 즉시 신규 비밀번호부터 규칙이 강제되며 기존 사용자는 다음 변경 시 반영됩니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.4 비밀번호 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.4 — 비밀번호 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 법적 요구사항, 외부 위협요인 등을 고려하여 정보시스템 사용자 및 고객, 회원 등 정보주체 (이용자)가 사용하는 비밀번호 관리절차를 수립·이행하여야 한다. 주요 확인사항: · 정보시스템에 대한 안전한 사용자 비밀번호 관리절차 및 작성규칙을 수립·이행하고 있는가? · 정보주체(이용자)가 안전한 비밀번호를 이용할 수 있도록 비밀번",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1110",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1110 — 무차별 대입",
+     "excerpt": "무엇을 하는 공격인가: 비밀번호를 반복해서 찍어 맞힙니다. 흔한 비밀번호를 여러 계정에 돌려 보는 방식도 씁니다. 우리 설정과의 관계: 길이·복잡도·재사용 제한이 느슨하면 시도 횟수 안에 맞을 확률이 올라갑니다. MITRE가 제시한 완화책: M1027 Password Policies (비밀번호 정책) · M1018 User Account Management (사용자 계정 관리) · M1032",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_password_policy_number",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM password policy requires at least one number",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM account password policy requires at least one numeric character (0-9) in IAM user passwords 위험: Passwords without numbers have lower entropy, making brute-force and credential-stuffing more eff",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_password_policy_reuse_24": {
+   "explanation": "현재 IAM 비밀번호 정책에서 최근 24개 비밀번호 재사용 금지가 설정되지 않았거나 24개 미만으로 되어 있어, 사용자가 과거에 쓰던 비밀번호를 다시 쓸 수 있는 상태입니다. 이로 인해 유출된 비밀번호가 다시 유효해질 위험이 있고 무차별 대입 공격이나 크리덴셜 스터핑 공격의 성공 확률을 높입니다. ISMS-P 인증기준과 AWS 보안 기준은 비밀번호 재사용 이력을 24개 이상 기억하도록 요구하고 있습니다. IAM 콘솔이나 CLI에서 계정 비밀번호 정책의 '비밀번호 재사용 방지' 항목을 24로 변경하면 됩니다. 이렇게 하면 비밀번호 변경 주기마다 과거 비밀번호가 재사용되지 않아 자격 증명 탈취 후 재접근 시도를 막을 수 있습니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.4 비밀번호 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.4 — 비밀번호 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 법적 요구사항, 외부 위협요인 등을 고려하여 정보시스템 사용자 및 고객, 회원 등 정보주체 (이용자)가 사용하는 비밀번호 관리절차를 수립·이행하여야 한다. 주요 확인사항: · 정보시스템에 대한 안전한 사용자 비밀번호 관리절차 및 작성규칙을 수립·이행하고 있는가? · 정보주체(이용자)가 안전한 비밀번호를 이용할 수 있도록 비밀번",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1110",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1110 — 무차별 대입",
+     "excerpt": "무엇을 하는 공격인가: 비밀번호를 반복해서 찍어 맞힙니다. 흔한 비밀번호를 여러 계정에 돌려 보는 방식도 씁니다. 우리 설정과의 관계: 길이·복잡도·재사용 제한이 느슨하면 시도 횟수 안에 맞을 확률이 올라갑니다. MITRE가 제시한 완화책: M1027 Password Policies (비밀번호 정책) · M1018 User Account Management (사용자 계정 관리) · M1032",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_password_policy_reuse_24",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM password policy prevents reuse of the last 24 passwords",
+     "excerpt": "서비스: iam · 심각도: 보통 설명: IAM account password policy uses password reuse prevention set to 24 remembered passwords (maximum history) for IAM users 위험: If fewer than 24 passwords are remembered, users can cycle back to rece",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_role_cross_service_confused_deputy_prevention": {
+   "explanation": "core-db-net-flow-logs-role 역할의 신뢰 정책에 서비스 주체를 제한하는 조건 키가 없어 교차 서비스 혼동 대리인 공격에 취약합니다. 현재 신뢰 관계는 sts:AssumeRole을 광범위하게 허용하므로 의도하지 않은 서비스나 리소스가 이 역할을 탈취할 수 있습니다. aws:SourceArn 또는 aws:SourceAccount 같은 전역 조건 키를 추가해 VPC 플로우 로그 서비스만 역할을 맡도록 제한해야 합니다. 이렇게 하면 외부에서 플로우 로그를 가장해 역할을 탈취하는 경로를 차단할 수 있습니다.",
+   "sources": [
+    {
+     "source": "aws_baseline",
+     "ref": "iam_role_cross_service_confused_deputy_prevention",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM service role prevents cross-service confused deputy attack",
+     "excerpt": "서비스: iam · 심각도: 높음 설명: IAM service role trust policies restrict AWS service principals to expected sources using global condition keys like aws:SourceArn or aws:SourceAccount, avoiding overly broad sts:AssumeRole trust r",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_root_hardware_mfa_enabled": {
+   "explanation": "현재 루트 계정에 가상 MFA가 설정되어 있으나, AWS 보안 기준과 ISMS-P 인증기준에 따라 루트 계정에는 하드웨어 MFA 장치 사용이 필수입니다. 가상 MFA는 단말기 분실·악성코드 감염·백업 복원 시 인증 정보가 유출될 수 있어 계정 탈취 위험이 크기 때문입니다. 이에 따라 루트 계정의 가상 MFA를 삭제하고, FIDO2 인증기나 YubiKey 같은 하드웨어 MFA 장치를 새로 등록해야 합니다. 교체 후에는 루트 계정 로그인 시 하드웨어 장치 터치만으로 2단계 인증이 완료되도록 설정하십시오. 이렇게 하면 규정 준수와 함께 자격증명 도용에 의한 전체 계정 장악 위험을 차단할 수 있습니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.3 사용자 인증",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.3 — 사용자 인증",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템과 개인정보 및 중요정보에 대한 사용자의 접근은 안전한 인증절차와 필요에 따라 강화된 인증방식을 적용하여야 한다. 또한 로그인 횟수 제한, 불법 로그인 시도 경고 등 비인가자 접근 통제방안을 수립·이행하여야 한다. 주요 확인사항: · 정보시스템 및 개인정보처리시스템에 대한 접근은 사용자 인증, 로그인 횟수 제한, 불법",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1078.004",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1078.004 — 유효 계정 악용: 클라우드 계정",
+     "excerpt": "무엇을 하는 공격인가: 훔치거나 주운 클라우드 계정으로 정상 사용자처럼 로그인합니다. 침입 흔적이 정상 접속과 구별되지 않습니다. 우리 설정과의 관계: MFA가 없거나 오래된 액세스 키가 남아 있으면 자격증명 하나로 그대로 들어옵니다. MITRE가 제시한 완화책: M1017 User Training (사용자 교육) · M1027 Password Policies (비밀번호 정책) · M1018",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A07:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A07:2021 — 식별·인증 실패 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 계정이 누구인지 확인하는 과정이 약한 문제입니다. 무엇을 하라는 것인가: 다중 인증을 쓰고, 흔한 비밀번호를 막고, 무차별 대입 시도를 제한하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A07:2021 — 식별·인증 실패 항목: How to Prevent · Where possible, implement multi-factor authenti",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_root_hardware_mfa_enabled",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Root account has a hardware MFA device enabled",
+     "excerpt": "서비스: iam · 심각도: 치명적 설명: AWS root user credentials are assessed for MFA status and device type. The check detects whether MFA is absent or implemented with a virtual device instead of hardware MFA on the root user, and no",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_aws_attached_policy_no_administrative_privileges": {
+   "explanation": "이번 점검에서 AWS 관리형 정책인 AdministratorAccess가 대상 자격 증명에 연결되어 있어 모든 자원에 대한 모든 작업(*:*) 권한이 부여된 상태입니다. 이는 최소 권한 원칙과 특수 권한 관리 기준에 위배되며, 권한 상승 공격이나 접근 통제 우회를 통해 데이터 유출, 설정 변조, 서비스 중단 등 치명적 위험을 초래합니다. 따라서 해당 정책을 즉시 분리하고, 업무 수행에 꼭 필요한 최소한의 권한만 커스텀 정책으로 재정의하여 적용해야 합니다. 아울러 특수 목적의 관리자 권한 부여 시 공식적인 신청·승인 절차와 별도 관리 대장을 운영하여 지속적으로 통제할 수 있는 체계를 갖춰야 합니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.5 특수 계정 및 권한 관리",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.5 — 특수 계정 및 권한 관리",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 정보시스템 관리, 개인정보 및 중요정보 관리 등 특수 목적을 위하여 사용하는 계정 및 권한은 최소한으로 부여하고 별도로 식별하여 통제하여야 한다. 주요 확인사항: · 관리자 권한 등 특수권한은 최소한의 인원에게만 부여될 수 있도록 공식적인 권한 신청 및 승인 절차를 수립·이행하고 있는가? · 특수 목적을 위하여 부여한 계정 및",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "mitre",
+     "ref": "T1548",
+     "similarity": null,
+     "title": "MITRE ATT&CK T1548 — 권한 상승 통제 우회",
+     "excerpt": "무엇을 하는 공격인가: 권한 통제를 우회해 자기 권한을 관리자 수준까지 끌어올립니다. 우리 설정과의 관계: 정책이 권한 부여·역할 변경을 허용하면 낮은 권한으로 시작해도 결국 전체를 쥘 수 있습니다. MITRE가 제시한 완화책: M1052 User Account Control (사용자 계정 컨트롤) · M1028 Operating System Configuration (운영체제 설정) · M",
+     "note": null
+    },
+    {
+     "source": "owasp",
+     "ref": "A01:2021 How to Prevent",
+     "similarity": null,
+     "title": "OWASP A01:2021 — 취약한 접근 통제 · 예방 방법",
+     "excerpt": "무엇이 문제인가: 권한이 없어야 할 대상이 자원에 닿는 문제입니다. 무엇을 하라는 것인가: 기본을 거부로 두고 꼭 필요한 것만 허용하며, 권한 검사를 한곳에서 강제하라는 것이 이 항목의 요구입니다. ─── OWASP Top 10 (2021) A01:2021 — 취약한 접근 통제 항목: How to Prevent Access control is only effective in trusted s",
+     "note": null
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_aws_attached_policy_no_administrative_privileges",
+     "similarity": null,
+     "title": "AWS 보안 기준 — Attached AWS-managed IAM policy does not allow '*:*' administrative privileges",
+     "excerpt": "서비스: iam · 심각도: 치명적 설명: IAM AWS-managed policies attached to identities are inspected for statements that allow Action:'*' on Resource:'*'-i.e., full administrative *:* permissions 위험: Unrestricted *:* access enables any",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_check_saml_providers_sts": {
+   "explanation": "이번 점검에서 AWS 계정에 SAML 자격 공급자가 하나도 구성되어 있지 않은 것으로 확인되었습니다. SAML 연동이 없으면 사용자가 장기 유효 IAM 액세스 키에 의존하게 되어, 키가 유출될 경우 영구적인 API 접근이 가능하고 취소도 어렵습니다. 또한 IdP 기반의 MFA, 세션 제한 같은 제어가 없어 사용자 식별 및 책임 추적이 약해집니다. 사내 IdP를 SAML 공급자로 등록하고 STS AssumeRoleWithSAML로 역할 전환하도록 설정하면, 단기 자격 증명과 MFA를 강제해 위험을 낮출 수 있습니다. 이는 ISMS-P 2.5.2항의 사용자 식별 및 접근 통제 요구사항을 충족하는 방향이기도 합니다.",
+   "sources": [
+    {
+     "source": "ismsp",
+     "ref": "2.5.2 사용자 식별",
+     "similarity": null,
+     "title": "ISMS-P 인증기준 2.5.2 — 사용자 식별",
+     "excerpt": "영역: 보호대책 요구사항 > 2.5. 인증 및 권한관리 인증기준: 사용자 계정은 사용자별로 유일하게 구분할 수 있도록 식별자를 할당하고 추측 가능한 식별자 사용을 제한하여야 하며, 동일한 식별자를 공유하여 사용하는 경우 그 사유와 타당성을 검토하여 책임자의 승인 및 책임추적성 확보 등 보완대책을 수립·이행하여야 한다. 주요 확인사항: · 정보시스템 및 개인정보처리시스템에서 사용자 및 개인정보",
+     "note": "출처: 개인정보보호위원회·과학기술정보통신부 「정보보호 및 개인정보보호 관리체계 인증기준 안내서」 2023.11."
+    },
+    {
+     "source": "aws_baseline",
+     "ref": "iam_check_saml_providers_sts",
+     "similarity": null,
+     "title": "AWS 보안 기준 — IAM SAML provider exists in the account",
+     "excerpt": "서비스: iam · 심각도: 낮음 설명: IAM SAML providers enable federated role assumption via STS AssumeRoleWithSAML. This evaluates whether such providers exist in the account. 위험: Without SAML federation, users rely on long-lived IAM",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  "iam_securityaudit_role_created": {
+   "explanation": "현재 계정에 AWS 관리형 SecurityAudit 정책이 연결된 IAM 역할이 없어 보안 팀이 설정과 로그를 읽기 전용으로 조회할 수 있는 전용 감사 역할이 없는 상태입니다. 이로 인해 잘못된 구성이 발견되지 않거나 사고 대응이 지연될 위험이 낮음 수준으로 평가되었습니다. 보안 감사를 담당할 역할 하나를 만들고 여기에 SecurityAudit 정책을 연결하면 이 항목은 해소됩니다. 별도 권한 확장이 필요하면 해당 역할에 인라인 정책을 추가해 범위를 조정하시면 됩니다.",
+   "sources": [
+    {
+     "source": "aws_baseline",
+     "ref": "iam_securityaudit_role_created",
+     "similarity": null,
+     "title": "AWS 보안 기준 — At least one IAM role has the SecurityAudit AWS managed policy attached",
+     "excerpt": "서비스: iam · 심각도: 낮음 설명: IAM roles with the AWS managed SecurityAudit policy (arn:aws:iam::aws:policy/SecurityAudit) are identified. The focus is on whether a role exists that grants read-only visibility into security-rele",
+     "note": null
+    }
+   ],
+   "model": "nvidia/nemotron-3-ultra-550b-a55b"
+  }
+ }
+}

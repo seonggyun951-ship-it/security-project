@@ -5,11 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "dev:demo": "vite --mode demo",
+    "build": "vite build && vite build --mode demo",
     "lint": "oxlint",
     "preview": "vite preview",
     "predeploy": "npm run build",
-    "deploy": "gh-pages -d dist"
+    "deploy": "gh-pages -d dist",
+    "deploy:demo": "gh-pages -d dist-demo -r https://github.com/test-plan-action/test-plan-action.github.io.git -u \"Demo Console <demo@example.com>\" --no-history"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.1",

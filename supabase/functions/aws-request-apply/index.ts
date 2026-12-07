@@ -28,11 +28,17 @@ import {
   DeleteAccessKeyCommand,
   ListAttachedUserPoliciesCommand,
   DetachUserPolicyCommand,
+  DeleteUserPolicyCommand,
+  ListUserPoliciesCommand,
+  DeleteLoginProfileCommand,
   AddUserToGroupCommand,
   RemoveUserFromGroupCommand,
   ListGroupsForUserCommand,
   GetUserCommand,
 } from 'npm:@aws-sdk/client-iam@3'
+import { STSClient, GetCallerIdentityCommand } from 'npm:@aws-sdk/client-sts@3'
+import { materialize, mergeBaseline, appliesTo, wafRuleName } from '../../../src/lib/wafBaseline.js'
+import { discordEnabled, requestHash, TERRAFORM_TYPES } from '../_shared/discord.ts'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -42,6 +48,27 @@ const cors = {
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   headers: { ...cors, 'Content-Type': 'application/json' }, status
 })
+
+// 콘솔이 AWS를 바꿀 때 쓰는 계정(이 함수의 액세스 키 주인). 이 계정의 권한은 AWS 콘솔에서만 바꾼다 —
+// 여기서 정책을 떼거나 계정을 지우면 콘솔이 멈추고, 정책을 붙이면 콘솔이 제 권한을 스스로 키우게 된다.
+// 화면(src/lib/iam.js의 CONSOLE_ACCOUNTS)은 목록에서 감추기만 하고, 막는 것은 여기다.
+const CONSOLE_ACCOUNTS = ['auto-project']
+const IAM_USER_ACTIONS = ['delete_iam_user', 'attach_iam_policies', 'detach_iam_policies', 'grant_env_access', 'revoke_env_access']
+async function isConsoleAccount(userName) {
+  if (CONSOLE_ACCOUNTS.includes(userName)) return true
+  // 이름이 바뀌었거나 다른 키로 갈아 끼웠을 때를 대비해, 지금 키의 주인을 AWS에 직접 묻는다(권한이 없어도 되는 호출)
+  try {
+    const sts = new STSClient({
+      region: Deno.env.get('AWS_REGION') || 'ap-northeast-2',
+      credentials: { accessKeyId: Deno.env.get('AWS_ACCESS_KEY'), secretAccessKey: Deno.env.get('AWS_ACCESS_SECRET_KEY') },
+    })
+    const me = await sts.send(new GetCallerIdentityCommand({}))
+    return String(me.Arn || '').endsWith(`:user/${userName}`)
+  } catch (e) {
+    console.error('키 주인 확인 실패:', e)
+    return false
+  }
+}
 
 // WAF 이름/메트릭은 [a-zA-Z0-9-_] 만 허용
 const safeName = (s) => (s || '').replace(/[^A-Za-z0-9_-]/g, '') || 'rule'
@@ -273,7 +300,85 @@ const CLOUDFRONT_REGION = 'us-east-1'
 const wafScopeOf = (p) => (p?.scope === 'CLOUDFRONT' ? 'CLOUDFRONT' : 'REGIONAL')
 const wafRegionFor = (scope, defaultRegion) => (scope === 'CLOUDFRONT' ? CLOUDFRONT_REGION : defaultRegion)
 
-async function handleWaf(req, credentials, defaultRegion) {
+// ---- WAF 기본 룰 ----
+//
+// 기본 룰(waf_baseline_rules)은 AWS WAF 규칙 JSON 그대로 담겨 있다. 판정과 변환은 화면·점검 에이전트와 같은
+// 파일(src/lib/wafBaseline.js)을 쓴다 — 여기서 따로 짜면 화면이 '지켜짐'이라는데 적용은 다르게 들어가는 일이 생긴다.
+
+// 기본 룰의 IP 대역 조건이 쓸 IP 세트를 만든다. IP 세트는 Web ACL의 스코프마다 따로 있어야 해서 적용할 때 만든다.
+const ipSetMaker = (waf, Scope, aclName) => async (addresses, ruleName) => {
+  const res = await wafRetry(() => waf.send(new CreateIPSetCommand({
+    Name: safeName(`${ruleName}-${aclName}-${Date.now()}`).slice(0, 128),
+    Scope,
+    IPAddressVersion: 'IPV4',
+    Addresses: addresses,
+  })))
+  return res.Summary.ARN
+}
+
+// 키 순서와 상관없이 같은 값인지
+const stable = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x)
+  ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x))
+
+// 승인된 일괄 적용 — 고른 Web ACL마다 빠진 기본 룰을 넣고 달라진 것을 되돌린다.
+//
+// 신청에 담긴 규칙을 그대로 믿지 않는다. 지금 표에 있는 기본 룰과 같은지 확인하고 넣는다 —
+// 신청은 누구나 만들 수 있는 행이라, 표에 없는 규칙을 '기본 룰 적용'이라는 이름으로 밀어 넣을 수 있으면 안 된다.
+// 신청 뒤에 기본 룰이 바뀐 경우도 여기서 걸린다(승인한 내용과 들어가는 내용이 달라지는 것을 막는다).
+async function handleApplyBaseline(req, credentials, defaultRegion, baseline) {
+  const p = req.payload || {}
+  const targets = p.targets || []
+  if (targets.length === 0) throw new Error('적용할 Web ACL이 없습니다')
+
+  const live = new Map(baseline.filter((b) => b.enabled !== false).map((b) => [wafRuleName(b), b]))
+  const asked = new Map((p.rules || []).map((r) => [r.Name, r]))
+  const order = [...live.keys()]
+  const applied = []
+
+  for (const t of targets) {
+    const names = [...(t.add || []), ...(t.fix || [])]
+    try {
+      const Scope = wafScopeOf(t)
+      const acl0 = { resource_id: t.web_acl_id, region: Scope === 'CLOUDFRONT' ? 'CLOUDFRONT' : defaultRegion }
+      for (const n of names) {
+        const b = live.get(n)
+        if (!b) throw new Error(`'${n}'은(는) 지금 기본 룰이 아닙니다. 다시 신청해 주세요`)
+        if (!appliesTo(b, acl0)) throw new Error(`'${n}'은(는) 이 Web ACL에 요구하는 기본 룰이 아닙니다. 다시 신청해 주세요`)
+        if (stable(b.rule) !== stable(asked.get(n))) throw new Error(`'${n}'이(가) 신청 뒤에 바뀌었습니다. 다시 신청해 주세요`)
+      }
+
+      const waf = new WAFV2Client({ region: wafRegionFor(Scope, defaultRegion), credentials })
+      const get = await wafRetry(() => waf.send(new GetWebACLCommand({ Name: t.web_acl_name, Id: t.web_acl_id, Scope })))
+      const acl = get.WebACL
+      const built = []
+      for (const n of names) {
+        built.push(await materialize(live.get(n).rule, { bytes: true, makeIpSet: ipSetMaker(waf, Scope, t.web_acl_name) }))
+      }
+      // 규칙만 바꾼다. 나머지 설정(설명·CAPTCHA·사용자 지정 응답 등)은 읽어 온 그대로 돌려보낸다 —
+      // 빼고 보내면 AWS가 그 설정을 지운 것으로 받아들인다.
+      const { ARN: _a, Id: _i, Name: _n, Capacity: _c, LabelNamespace: _l, ManagedByFirewallManager: _m,
+        RetrofittedByFirewallManager: _r, PreProcessFirewallManagerRuleGroups: _p1, PostProcessFirewallManagerRuleGroups: _p2,
+        Rules: _rules, ...keep } = acl
+      // 설명이 비어 있으면 빈 글자로 돌아오는데, 그대로 보내면 '한 글자 이상'이라는 검사에 걸린다
+      if (!keep.Description) delete keep.Description
+      await wafRetry(() => waf.send(new UpdateWebACLCommand({
+        ...keep,
+        Name: t.web_acl_name,
+        Id: t.web_acl_id,
+        Scope,
+        Rules: mergeBaseline(acl.Rules, built, order),
+        LockToken: get.LockToken,
+      })))
+      applied.push({ web_acl_id: t.web_acl_id, web_acl_name: t.web_acl_name, added: (t.add || []).length, restored: (t.fix || []).length })
+    } catch (e) {
+      const done = applied.length ? ` (앞선 ${applied.map((a) => a.web_acl_name).join(', ')}에는 이미 적용됨)` : ''
+      throw new Error(`${t.web_acl_name}: ${String(e?.message || e)}${done}`)
+    }
+  }
+  return { applied }
+}
+
+async function handleWaf(req, credentials, defaultRegion, baseline = []) {
   const p = req.payload || {}
   const Scope = wafScopeOf(p)
   const waf = new WAFV2Client({ region: wafRegionFor(Scope, defaultRegion), credentials })
@@ -286,14 +391,19 @@ async function handleWaf(req, credentials, defaultRegion) {
       Statement: { ManagedRuleGroupStatement: { VendorName: 'AWS', Name: name } },
       VisibilityConfig: vis(name),
     }))
+    // 새 Web ACL은 기본 룰을 갖춘 채로 만든다. 만들고 나서 채우면 그 사이 빈 채로 서비스 앞에 놓인다.
+    // '선택한 Web ACL만'인 기본 룰은 아직 없는 Web ACL을 고를 수 없으므로 해당하지 않는다.
+    const mine = baseline.filter((b) => b.enabled !== false && (b.scope === 'ALL' || b.scope === Scope))
+    const built = []
+    for (const b of mine) built.push(await materialize(b.rule, { bytes: true, makeIpSet: ipSetMaker(waf, Scope, p.acl_name) }))
     const res = await wafRetry(() => waf.send(new CreateWebACLCommand({
       Name: p.acl_name,
       Scope,
       DefaultAction: p.default_action === 'block' ? { Block: {} } : { Allow: {} },
-      Rules: rules,
+      Rules: mergeBaseline(rules, built, mine.map(wafRuleName)),
       VisibilityConfig: vis(p.acl_name || 'webacl'),
     })))
-    return { web_acl_id: res.Summary?.Id }
+    return { web_acl_id: res.Summary?.Id, baseline_rules: built.map((r) => r.Name) }
   }
 
   // add_waf_rules — 기존 Web ACL을 읽어 규칙을 합쳐 업데이트
@@ -373,8 +483,17 @@ async function handleWaf(req, credentials, defaultRegion) {
 }
 
 // ---- IAM 읽기전용 계정 ----
+// 이 신청은 1차 승인으로 끝난다. 그래서 붙일 수 있는 정책을 여기서 못 박는다 —
+// 앱 키가 어떤 정책이든 붙일 수 있게 되면, 화면을 거치지 않고 payload에 다른 정책을 넣어
+// 디스코드 · 최고 관리자 승인 없이 권한 높은 계정을 만들 수 있다. 그 밖의 정책은 IAM 관리의 '정책 붙이기'로만 붙인다.
+const READONLY_POLICY_ARNS = [
+  'arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess',
+  'arn:aws:iam::aws:policy/ReadOnlyAccess',
+]
+
 async function handleIam(iam, req, issueKey) {
   const p = req.payload || {}
+  if (!READONLY_POLICY_ARNS.includes(p.policy_arn)) throw new Error('읽기 전용 정책만 붙일 수 있습니다: ' + p.policy_arn)
   await iam.send(new CreateUserCommand({ UserName: p.user_name }))
   await iam.send(new AttachUserPolicyCommand({ UserName: p.user_name, PolicyArn: p.policy_arn }))
   const result = { user_name: p.user_name, policy_arn: p.policy_arn }
@@ -448,6 +567,79 @@ async function handleEnvAccess(iam, req) {
   }
 }
 
+// ---- IAM 정책 붙이기 · 떼기 (IAM 관리 화면) ----
+//
+// 환경 권한(그룹)과 달리 여기는 어떤 정책이든 다룬다. 그래서 붙이기 · 떼기 · 직접 쓴 정책 삭제
+// 모두 최고 관리자 승인까지 거친다(아래 serve에서 검사).
+const POLICY_ARN = /^arn:aws:iam::(aws|\d{12}):policy\/[\w+=,.@/-]{1,512}$/
+const noEntity = (e) => String(e).includes('NoSuchEntity')
+
+async function requireIamUser(iam, UserName) {
+  if (!UserName) throw new Error('user_name이 없습니다')
+  try {
+    await iam.send(new GetUserCommand({ UserName }))
+  } catch (e) {
+    if (noEntity(e)) throw new Error(`IAM 사용자를 찾을 수 없습니다: ${UserName}`)
+    throw e
+  }
+}
+
+const attachedOf = async (iam, UserName) =>
+  (await iam.send(new ListAttachedUserPoliciesCommand({ UserName, MaxItems: 1000 }))).AttachedPolicies || []
+
+async function handleAttachPolicies(iam, req) {
+  const p = req.payload || {}
+  const UserName = String(p.user_name || '')
+  const policies = (p.policies || []).filter((x) => x && x.arn)
+  if (policies.length === 0) throw new Error('붙일 정책이 없습니다')
+  for (const x of policies) {
+    if (!POLICY_ARN.test(x.arn)) throw new Error(`정책 주소(ARN) 형식이 아닙니다: ${x.arn}`)
+  }
+  await requireIamUser(iam, UserName)
+
+  const attached = []
+  for (const x of policies) {
+    try {
+      await iam.send(new AttachUserPolicyCommand({ UserName, PolicyArn: x.arn }))
+    } catch (e) {
+      if (noEntity(e)) throw new Error(`없는 정책입니다: ${x.name || x.arn}`)
+      throw e
+    }
+    attached.push(x.name || x.arn)
+  }
+  return { user_name: UserName, attached, current_policies: (await attachedOf(iam, UserName)).map((x) => x.PolicyName) }
+}
+
+async function handleDetachPolicies(iam, req) {
+  const p = req.payload || {}
+  const UserName = String(p.user_name || '')
+  const names = (p.policies || []).map(String)
+  const inline = (p.inline || []).map(String)
+  if (names.length + inline.length === 0) throw new Error('뗄 정책이 없습니다')
+  await requireIamUser(iam, UserName)
+
+  // 이름으로 받아 지금 붙어 있는 것에서 주소를 찾는다. 이미 떼어진 것은 목적이 달성된 상태라 넘어간다.
+  const now = await attachedOf(iam, UserName)
+  const detached = [], skipped = []
+  for (const n of names) {
+    const hit = now.find((x) => x.PolicyName === n)
+    if (!hit) { skipped.push(n); continue }
+    await iam.send(new DetachUserPolicyCommand({ UserName, PolicyArn: hit.PolicyArn }))
+    detached.push(n)
+  }
+  const deleted_inline = []
+  for (const n of inline) {
+    try {
+      await iam.send(new DeleteUserPolicyCommand({ UserName, PolicyName: n }))
+      deleted_inline.push(n)
+    } catch (e) {
+      if (!noEntity(e)) throw e
+      skipped.push(n)
+    }
+  }
+  return { user_name: UserName, detached, deleted_inline, skipped, current_policies: (await attachedOf(iam, UserName)).map((x) => x.PolicyName) }
+}
+
 // ---- 삭제 ----
 // 삭제는 되돌릴 수 없어 최고 관리자만 실행할 수 있다(아래 serve에서 검사).
 // 신청 시점에 원본 신청의 payload를 그대로 복사해두므로, 무엇을 지울지가 정확히 특정된다.
@@ -477,6 +669,18 @@ async function handleDeleteIamUser(iam, req) {
   for (const pol of (attached.AttachedPolicies || [])) {
     await iam.send(new DetachUserPolicyCommand({ UserName, PolicyArn: pol.PolicyArn }))
   }
+  // 그룹 소속 · 직접 쓴 정책 · 콘솔 비밀번호가 남아 있어도 IAM은 사용자를 지우지 못한다.
+  // 이 정리는 되는 데까지만 한다 — 권한이 없어 못 뗀 것이 있으면 아래 DeleteUser가 이유를 알려 준다.
+  const tidy = async (fn) => { try { await fn() } catch (e) { console.error(`삭제 전 정리 실패 (${UserName}):`, e) } }
+  await tidy(async () => {
+    const groups = await iam.send(new ListGroupsForUserCommand({ UserName }))
+    for (const g of (groups.Groups || [])) await iam.send(new RemoveUserFromGroupCommand({ GroupName: g.GroupName, UserName }))
+  })
+  await tidy(async () => {
+    const inline = await iam.send(new ListUserPoliciesCommand({ UserName }))
+    for (const n of (inline.PolicyNames || [])) await iam.send(new DeleteUserPolicyCommand({ UserName, PolicyName: n }))
+  })
+  await tidy(() => iam.send(new DeleteLoginProfileCommand({ UserName })))
   await iam.send(new DeleteUserCommand({ UserName }))
 
   return {
@@ -523,7 +727,7 @@ async function handleDeleteSgRules(ec2, req) {
   return { sg_id: sgId, removed_rules: removed }
 }
 
-async function handleDeleteWafRules(req, credentials, defaultRegion) {
+async function handleDeleteWafRules(req, credentials, defaultRegion, baseline = []) {
   const p = req.payload || {}
   const Scope = wafScopeOf(p)
   const waf = new WAFV2Client({ region: wafRegionFor(Scope, defaultRegion), credentials })
@@ -534,6 +738,14 @@ async function handleDeleteWafRules(req, credentials, defaultRegion) {
 
   const names = new Set((p.rule_names || []).filter(Boolean))
   if (names.size === 0) throw new Error('삭제할 규칙 이름이 없습니다')
+
+  // 기본 룰은 이 길로 지울 수 없다. 지워도 다음 점검에서 위반으로 잡혀 다시 넣게 된다 —
+  // 정말 빼려면 WAF 기본 룰 화면에서 기본 룰에서 먼저 뺀다.
+  const acl0 = { resource_id: aclId, region: Scope === 'CLOUDFRONT' ? 'CLOUDFRONT' : defaultRegion }
+  const locked = baseline.filter((b) => appliesTo(b, acl0)).map(wafRuleName).filter((n) => names.has(n))
+  if (locked.length > 0) {
+    throw new Error(`기본 룰은 삭제할 수 없습니다: ${locked.join(', ')} — WAF 기본 룰 화면에서 먼저 기본 룰에서 빼 주세요`)
+  }
 
   const get = await wafRetry(() => waf.send(new GetWebACLCommand({ Name: aclName, Id: aclId, Scope })))
   const acl = get.WebACL
@@ -585,6 +797,10 @@ serve(async (req) => {
     if (targetErr) throw targetErr
     if (!target) return json({ ok: false, error: '존재하지 않는 신청입니다' }, 400)
 
+    if (IAM_USER_ACTIONS.includes(target.action) && await isConsoleAccount(String(target.payload?.user_name || ''))) {
+      return json({ ok: false, error: '콘솔이 쓰는 계정입니다. 이 계정의 권한은 AWS 콘솔에서만 바꿀 수 있습니다. 신청을 거절해 주세요.' }, 400)
+    }
+
     const isDelete = DELETE_ACTIONS.includes(target.action)
 
     // prod·db 환경 권한을 새로 주는 것도 최고 관리자까지 거친다.
@@ -592,7 +808,25 @@ serve(async (req) => {
     const isSensitiveGrant = target.action === 'grant_env_access'
       && SUPER_ENVS.includes(String(target.payload?.environment || ''))
 
-    const needsSuper = isDelete || isSensitiveGrant
+    // WAF 기본 룰 일괄 적용은 여러 Web ACL에 한꺼번에 걸린다. 잘못 넣으면 서비스 여러 개가 함께 막힌다.
+    const isBaselineApply = target.action === 'apply_waf_baseline'
+
+    // IAM 관리 화면에서 나가는 정책 붙이기 · 떼기는 어떤 정책이든 다루므로 전부 최고 관리자가 승인한다.
+    const isPolicyEscalation = ['attach_iam_policies', 'detach_iam_policies'].includes(target.action)
+
+    const needsSuper = isDelete || isSensitiveGrant || isBaselineApply || isPolicyEscalation
+
+    // 디스코드 먼저, 그다음 콘솔. 모든 신청은 디스코드에서 승인받은 것만 여기서 받는다.
+    const needsDiscord = discordEnabled()
+    const discordProblem = async (row) => {
+      if (!row.discord_approved_at) return '디스코드 승인이 먼저 필요합니다. 디스코드 채널에서 승인한 뒤 다시 눌러 주세요.'
+      if (row.discord_hash !== await requestHash(row)) return '디스코드에서 승인한 뒤 신청 내용이 바뀌었습니다. 디스코드로 다시 보내 승인받아 주세요.'
+      return null
+    }
+    if (needsDiscord) {
+      const problem = await discordProblem(target)
+      if (problem) return json({ ok: false, error: problem }, 400)
+    }
 
     // 최고 관리자가 아니면 실제 AWS 작업을 하지 않고 1차 승인으로만 넘긴다.
     if (needsSuper && !isSuper) {
@@ -630,6 +864,19 @@ serve(async (req) => {
     if (claimErr) throw claimErr
     if (!claimed) return json({ ok: false, error: '이미 처리된 신청이거나 존재하지 않습니다' }, 400)
 
+    // 위에서 확인한 뒤 자리를 잡는 사이에 내용이 바뀌었을 수 있다. 실제로 적용할 행으로 한 번 더 맞춰 본다.
+    if (needsDiscord) {
+      const problem = await discordProblem(claimed)
+      if (problem) {
+        await supabase.from('aws_requests').update({ status: 'failed', error_message: problem }).eq('id', request_id)
+        return json({ ok: false, error: problem }, 400)
+      }
+    }
+
+    // Terraform 대상은 여기서 '승인' 상태로만 둔다 — 노트북의 에이전트가 집어 가 적용한다.
+    // 예전에는 콘솔이 직접 상태를 바꿨는데, 그러면 디스코드 승인을 건너뛸 수 있어 이 함수를 거치게 했다.
+    if (TERRAFORM_TYPES.includes(claimed.resource_type)) return json({ ok: true, queued: true })
+
     const accessKeyId = Deno.env.get('AWS_ACCESS_KEY')
     const secretAccessKey = Deno.env.get('AWS_ACCESS_SECRET_KEY')
     const region = Deno.env.get('AWS_REGION') || 'ap-northeast-2'
@@ -643,23 +890,36 @@ serve(async (req) => {
 
     try {
       let result = {}
+      // WAF를 건드리는 신청은 기본 룰을 함께 본다(새 Web ACL에 넣기, 삭제 막기, 일괄 적용).
+      let baseline = []
+      if (claimed.resource_type === 'waf_web_acl') {
+        const { data, error } = await supabase.from('waf_baseline_rules').select('*').order('created_at', { ascending: true })
+        if (error) throw new Error('기본 룰을 읽지 못했습니다: ' + error.message)
+        baseline = data || []
+      }
       // 삭제는 action으로 먼저 분기한다 (resource_type은 생성과 같은 값을 쓰므로).
       if (claimed.action === 'delete_iam_user') {
         result = await handleDeleteIamUser(new IAMClient({ region, credentials }), claimed)
       } else if (claimed.action === 'delete_sg_rules') {
         result = await handleDeleteSgRules(new EC2Client({ region, credentials }), claimed)
+      } else if (claimed.action === 'apply_waf_baseline') {
+        result = await handleApplyBaseline(claimed, credentials, region, baseline)
       } else if (claimed.action === 'delete_waf_rules') {
-        result = await handleDeleteWafRules(claimed, credentials, region)
+        result = await handleDeleteWafRules(claimed, credentials, region, baseline)
       } else if (claimed.action === 'delete_nacl_rules') {
         result = await handleDeleteNaclRules(new EC2Client({ region, credentials }), claimed)
       } else if (claimed.action === 'add_nacl_rules') {
         result = await handleNaclRules(new EC2Client({ region, credentials }), claimed)
+      } else if (claimed.action === 'attach_iam_policies') {
+        result = await handleAttachPolicies(new IAMClient({ region, credentials }), claimed)
+      } else if (claimed.action === 'detach_iam_policies') {
+        result = await handleDetachPolicies(new IAMClient({ region, credentials }), claimed)
       } else if (ENV_ACCESS_ACTIONS.includes(claimed.action)) {
         result = await handleEnvAccess(new IAMClient({ region, credentials }), claimed)
       } else if (claimed.resource_type === 'security_group') {
         result = await handleSg(new EC2Client({ region, credentials }), claimed)
       } else if (claimed.resource_type === 'waf_web_acl') {
-        result = await handleWaf(claimed, credentials, region)
+        result = await handleWaf(claimed, credentials, region, baseline)
       } else if (claimed.resource_type === 'iam_user') {
         result = await handleIam(new IAMClient({ region, credentials }), claimed, !!issue_key)
       } else {

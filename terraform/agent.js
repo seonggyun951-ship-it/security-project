@@ -315,7 +315,32 @@ let running = false
 // 하루 한 번 정기 점검하고, 신청이 적용된 직후에도 한 번 더 돈다.
 // 적용 직후 점검이 있어야 조치가 실제로 먹혔는지 바로 확인된다 —
 // 다음날까지 기다리면 고쳐졌는지 모른 채 하루를 보낸다.
-const SCAN_INTERVAL = Number(process.env.SCAN_INTERVAL) || 24 * 60 * 60 * 1000
+//
+// 정기 점검은 매일 정해진 시각(이 PC 시각, 기본 10시)에 돈다.
+// 전에는 '켜진 때부터 24시간마다'라서 새벽에 재시작되면 계속 새벽에 돌았다.
+const SCAN_HOUR = process.env.SCAN_HOUR === undefined || process.env.SCAN_HOUR === ''
+  ? 10
+  : Number(process.env.SCAN_HOUR)
+
+// 다음 정기 점검 시각. 그 시각에 PC가 자고 있었으면 깨어난 뒤 첫 폴링에서 돈다.
+function nextSlot(from = Date.now()) {
+  const d = new Date(from)
+  d.setHours(SCAN_HOUR, 0, 0, 0)
+  if (d.getTime() <= from) d.setDate(d.getDate() + 1)
+  return d.getTime()
+}
+
+// 켜질 때: 가장 최근 정기 시각 이후로 성공한 점검이 있으면 다음 시각까지 기다리고,
+// 없으면(그 시각에 꺼져 있었으면) 바로 돈다. 확인이 안 되면 도는 쪽을 택한다.
+async function firstScanAt() {
+  const lastSlot = nextSlot() - 24 * 60 * 60 * 1000
+  const { data, error } = await supabase.from('scan_runs')
+    .select('finished_at')
+    .not('finished_at', 'is', null).is('error', null)
+    .order('finished_at', { ascending: false }).limit(1)
+  if (error || !data?.length) return 0
+  return new Date(data[0].finished_at).getTime() >= lastSlot ? nextSlot() : 0
+}
 
 // 실패했을 때 얼마 뒤에 다시 볼 것인가.
 //
@@ -346,13 +371,13 @@ async function maybeScan(force = false) {
   try {
     console.log('🔍 보안 점검 시작...')
     const r = await runScan(supabase, { notify: notifyDiscord })
-    nextScanAt = Date.now() + SCAN_INTERVAL
+    nextScanAt = nextSlot()
     scanFailures = 0
     console.log(`   위반 ${r.failed} / 통과 ${r.passed} · 새로 ${r.new} · 해결 ${r.resolved}`)
   } catch (e) {
     scanFailures++
     const giveUp = scanFailures >= SCAN_MAX_RETRIES
-    nextScanAt = Date.now() + (giveUp ? SCAN_INTERVAL : SCAN_RETRY_INTERVAL)
+    nextScanAt = giveUp ? nextSlot() : Date.now() + SCAN_RETRY_INTERVAL
 
     const when = giveUp
       ? `${SCAN_MAX_RETRIES}번 실패해 다음 정기 점검까지 기다립니다`
@@ -396,10 +421,11 @@ console.log(`   Terraform: ${TERRAFORM_EXE}`)
 console.log(`   폴링 간격: ${POLL_INTERVAL / 1000}초`)
 console.log(`   작업 디렉토리: ${__dirname}`)
 console.log(`   보안 점검: ${process.env.PROWLER_EXE
-  ? `${SCAN_INTERVAL / 3600000}시간마다 + 적용 직후`
+  ? `매일 ${SCAN_HOUR}시 + 적용 직후`
   : '꺼짐 (PROWLER_EXE 미설정)'}`)
 console.log('   Ctrl+C로 종료\n')
 
 // 즉시 1회 실행 후 인터벌 (tick이 중복 실행을 막는다)
+nextScanAt = await firstScanAt()
 await tick()
 setInterval(tick, POLL_INTERVAL)

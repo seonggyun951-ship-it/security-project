@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { chatWithFallback } from '../_shared/chat.ts'
 
 // 규칙 엔진의 판정을 자연어로 풀어 설명한다.
 //
@@ -10,21 +11,30 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 // 규칙 로직을 이 함수에 두지 않는 이유도 같다. 화면(rules.js)과 두 벌이 되면
 // 한쪽만 고쳐져 어긋난다. 판정 결과는 호출하는 쪽에서 넘겨받는다.
 
-const NIM_CHAT = 'https://integrate.api.nvidia.com/v1/chat/completions'
 const NIM_EMBED = 'https://integrate.api.nvidia.com/v1/embeddings'
 // 모델은 속도와 정확도를 재서 고른다. 값이 고정된 게 아니라 시간이 지나면 달라진다 —
 // 2026-08-15에 6.5초였던 gemma-4-31b가 열흘 뒤 68초가 됐다. 느려지면 다시 재는 게 맞다.
 //
 // 2026-08-26 재측정. 같은 신청 건을 9개 모델에 돌린 결과:
-//   gpt-oss-20b         4.3초  문장 깔끔, 근거 인용 정확          ← 선택
+//   gpt-oss-20b         4.3초  문장 깔끔, 근거 인용 정확          ← 당시 선택
 //   mistral-nemotron    3.6초  문단을 나눠 써서 지시를 안 지킴
 //   gemma-4-31b        68.3초  전에 6.5초였는데 10배 느려졌고 문장도 깨짐("확인이 확인이")
 //   llama-3.3-70b      51.8초  한국어에 중국어가 섞임("이申请을")
 //   nemotron-3 계열     3~32초  사고 과정을 영어로 그대로 출력 — <think> 분리 처리가 필요
 //   gpt-oss-120b        4.1초  빈 응답
-// model 파라미터로 호출할 때마다 바꿀 수 있다.
-const CHAT_MODEL = 'openai/gpt-oss-20b'
-const EMBED_MODEL = 'nvidia/nemotron-3-embed-1b'
+//
+// 2026-11-16 재측정. gpt-oss-20b가 40~143초로 느려져 함수 제한(150초)에 걸렸다.
+// 질문 2개를 같은 지식 문서와 함께 19개 모델에 돌린 결과(답이 온 것만):
+//   nemotron-3-ultra-550b   9~16초  자료대로 정확, 문장 깔끔. 생각은 reasoning_content로
+//                                   따로 와서 본문이 깨끗하다(약 400토큰)
+//   nemotron-3.5-bolt-e4b   1~2초   맞지만 짧고 얕다. 점검 결과 질문엔 틀린 답도 냈다
+//   laguna-xs-2.1           2~4초   "lateral movement" 영어 섞임, "보냄샘" 같은 깨진 말
+//   glm-5.3-flash          22~57초  느리지만 하루 내내 안 끊겼고 점검 결과 답이 가장 좋았다
+//   gpt-oss-20b            40~143초 느림, 503도 한 번
+// 나머지는 이 계정에서 404이거나 150초를 넘겼다.
+// 그런데 ultra가 한 시간 뒤 무응답이 됐다. 그래서 한 모델을 고르지 않고
+// ultra → glm → bolt 순서로 넘어가게 했다(_shared/chat.ts). model 파라미터로 하나를 콕 집을 수도 있다.
+const EMBED_MODEL = 'nvidia/nemotron-3.5-embed-1b'
 const DIMENSIONS = 2048
 
 // 출처를 섞어서 한 번에 뽑으면 규칙 엔진과 AWS 기준이 상위를 다 차지한다.
@@ -80,6 +90,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  const startedAt = Date.now()   // 함수 제한(150초)은 여기서부터 — 답변 모델 기한을 이걸로 잰다
 
   try {
     const url = Deno.env.get('SUPABASE_URL')!
@@ -90,8 +101,11 @@ serve(async (req) => {
     const db = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, {
       global: { headers: { Authorization: authHeader } },
     })
+    // 실제로 로그인한 사람만. 공개 키(anon)도 '키'라서 토큰 유무만 보면 통과한다 —
+    // 그러면 아무나 우리 NIM 키로 답변 모델을 끝까지 돌리고, 그 결과가 explanations에 주인 없이 쌓였다.
     const { data: { user } } = await db.auth.getUser(token)
-    const client = user ? db : createClient(url, token)
+    if (!user) return json({ ok: false, error: '로그인이 필요합니다' }, 401)
+    const client = db
 
     // 기록을 남길 때만 쓴다. explanations는 RLS로 넣기를 막아 두었다 —
     // 클라이언트가 직접 쓰게 두면 실제로 생성되지 않은 기록이 섞여 학습 재료로서 값을 잃는다.
@@ -104,7 +118,8 @@ serve(async (req) => {
     // findings : 규칙 엔진이 이미 내린 판정 [{ severity, title, why }]
     // verdict  : 'reject' | 'warn' | 'pass' (있으면 문장에 반영한다)
     const {
-      summary, findings = [], verdict = null, question = null, model = CHAT_MODEL,
+      // model: 시험할 때만 콕 집는다. 비우면 정해 둔 순서대로(_shared/chat.ts).
+      summary, findings = [], verdict = null, question = null, model = null,
       // 화면이 짚어 준 근거. { ismsp: ['2.6.6'], mitre: ['T1021.004'], owasp: [...] }
       // 있으면 그 출처는 검색하지 않고 이쪽을 그대로 쓴다.
       pinned_refs = null,
@@ -159,9 +174,9 @@ serve(async (req) => {
     const embedRes = await fetch(NIM_EMBED, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      // nemotron-3는 'query: ' / 'passage: ' 접두사로 검색어와 문서를 구분한다.
+      // nemotron-3.5는 input_type으로 검색어('query')와 문서('passage')를 구분한다(없으면 400).
       body: JSON.stringify({
-        model: EMBED_MODEL, input: [`query: ${queryText}`],
+        model: EMBED_MODEL, input: [queryText], input_type: 'query',
         encoding_format: 'float', truncate: 'END',
       }),
     })
@@ -275,41 +290,29 @@ serve(async (req) => {
       context || '(관련 자료를 찾지 못했습니다)',
     ].filter((x) => x !== null).join('\n')
 
-    const chatRes = await fetch(NIM_CHAT, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: userPrompt },
-        ],
-        temperature: 0.2, // 같은 신청에는 비슷한 답이 나와야 한다
-        // gpt-oss는 추론형이라 답을 쓰기 전에 reasoning_content로 400~500자를 먼저 쓴다.
-        // 그 몫까지 계산해서 넉넉히 준다. 400으로 두면 추론에 다 먹혀 본문이 빈 채로 온다
-        // (설명이 안 보이는데 오류도 안 나서 원인을 찾기 어렵다).
-        max_tokens: 1200,
-      }),
+    // 모델 순서대로 — 앞 모델이 시간 안에 답을 못 하면 다음으로 넘어간다(_shared/chat.ts).
+    // 본문이 비거나 토큰이 모자라 잘린 답도 실패로 보고 넘어간다. 그대로 내보내면 화면에
+    // 아무것도 안 뜨는데 오류도 안 나서 원인을 찾기 어렵다.
+    const { content: explanation, usage, model: answeredBy, tried } = await chatWithFallback(key, {
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: 0.2, // 같은 신청에는 비슷한 답이 나와야 한다
+      // 추론형 모델은 답을 쓰기 전에 생각을 먼저 쓴다(glm은 많게는 3,600자).
+      // 그 몫까지 넉넉히 준다. 모자라면 생각에 다 먹혀 본문이 비거나 잘린다.
+      max_tokens: 2000,
+      model,
+      startedAt,
+      // 프롬프트로 막았지만 모델이 습관처럼 붙이는 대괄호 인용을 한 번 더 걷어낸다.
+      // 근거는 화면의 '근거 N건 보기'가 맡는다. 설명 본문에는 대괄호를 쓸 일이 없어
+      // ([T1021.004], [policy-data-zones], [ismsp · 2.6.4 …]) 짧은 대괄호 묶음은 모두 인용으로 본다.
+      clean: (s) => s
+        .replace(/\s*\[[^\]\n]{1,80}\]/g, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim(),
     })
-    if (!chatRes.ok) {
-      const d = await chatRes.text().catch(() => '')
-      throw new Error(`설명 생성 실패 (${chatRes.status}): ${d.slice(0, 200)}`)
-    }
-    const chat = await chatRes.json()
-    // 프롬프트로 막았지만 모델이 습관처럼 붙이는 대괄호 인용을 한 번 더 걷어낸다.
-    // 근거는 화면의 '근거 N건 보기'가 맡는다. 설명 본문에는 대괄호를 쓸 일이 없어
-    // ([T1021.004], [policy-data-zones], [ismsp · 2.6.4 …]) 짧은 대괄호 묶음은 모두 인용으로 본다.
-    const explanation = (chat.choices?.[0]?.message?.content || '')
-      .replace(/\s*\[[^\]\n]{1,80}\]/g, '')
-      .replace(/\*\*([^*]+)\*\*/g, '$1')
-      .replace(/[ \t]{2,}/g, ' ')
-      .trim()
-    // 빈 본문을 그대로 내보내면 화면에 아무것도 안 뜨고 원인도 안 보인다.
-    // 토큰이 모자라 잘렸는지(length) 다른 이유인지 알 수 있게 남긴다.
-    if (!explanation) {
-      throw new Error(`설명이 비어 있습니다 (finish_reason: ${chat.choices?.[0]?.finish_reason}, `
-        + `완성 토큰: ${chat.usage?.completion_tokens})`)
-    }
 
     const sources = groups.flatMap((g) => g.docs.map((d) => {
       const lines = String(d.content || '').split('\n').map((s) => s.trim()).filter(Boolean)
@@ -347,8 +350,8 @@ serve(async (req) => {
         sources,
         pinned_refs: Object.keys(pins).length ? pins : null,
         answer: explanation,
-        model,
-        usage: chat.usage ?? null,
+        model: answeredBy,   // 실제로 답한 모델. 순서 중 어느 것이 썼는지 남아야 품질을 되짚는다
+        usage: usage ?? null,
       })
     } catch (e) {
       console.error('설명 기록 실패(무시하고 진행):', e)
@@ -357,14 +360,15 @@ serve(async (req) => {
     return json({
       ok: true,
       explanation,
-      model,
+      model: answeredBy,
+      tried,
       // 무엇을 보고 쓴 설명인지 함께 돌려준다. 화면에서 근거를 펼쳐볼 수 있어야
       // 이상한 답이 나왔을 때 어디서 온 것인지 추적할 수 있다.
       // 식별자만 돌려주면 무엇을 보고 쓴 설명인지 알 수 없다(T1021.004가 무슨 내용인지
       // 아는 사람은 없다). 첫 줄을 제목으로, 그 뒤를 발췌로 함께 보낸다.
       // 기록에도 같은 값을 넣으므로 위에서 한 번만 만들어 쓴다.
       sources,
-      usage: chat.usage ?? null,
+      usage: usage ?? null,
     })
   } catch (e) {
     console.error('rag-explain error:', e)

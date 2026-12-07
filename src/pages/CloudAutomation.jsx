@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { ReqTable, ReqDrawer, BulkPanel, BulkResult, ACTION_LABEL, isDeleteAction, reqRisk, bulkBlockReason } from '../lib/aws'
-import { notify } from '../lib/discord'
+import { ReqTable, ReqDrawer, BulkPanel, BulkResult, ACTION_LABEL, isDeleteAction, superVerb, reqRisk, bulkBlockReason } from '../lib/aws'
+import { notify, askDiscord } from '../lib/discord'
 import { fetchRows, runWrite, callFunction } from '../lib/db'
 import { approverLine, useIsSuperAdmin } from '../lib/auth'
 import { pendingChanged } from '../lib/pending'
 import ErrorBanner from '../components/ErrorBanner'
+import { DEMO } from '../lib/demo/mode'
 
 // 발급된 액세스키를 한 번만 보여주는 팝업 (DB에는 저장하지 않음 — 닫으면 다시 못 봄)
 function RevealKeyPopup({ result, onClose }) {
@@ -69,13 +70,9 @@ function RequestQueue() {
   }, [requests])
   const checkedRequests = pendingRequests.filter((r) => checked.has(r.id))
 
-  const fetchRequests = async () => {
-    pendingChanged() // 사이드바 대기 배지도 같이 맞춘다 (페이지는 새로고침하지 않음)
-    setOpenReq(null) // 처리가 끝나면 드로어를 닫는다 (사라진 신청이 열려 있으면 안 됨)
-    setLoading(true)
-    // 처리 대기중인 것과, 방금 뭘 처리했는지 확인할 최근 이력만 가져온다.
-    // 전체 이력은 '승인 이력' 화면이 따로 조회한다.
-    const [open, done] = await Promise.all([
+  // 처리 대기중인 것과, 방금 뭘 처리했는지 확인할 최근 이력만 가져온다.
+  // 전체 이력은 '승인 이력' 화면이 따로 조회한다.
+  const loadRows = () => Promise.all([
       fetchRows(
         supabase.from('aws_requests').select('*')
           .in('status', ['pending', 'awaiting_super'])
@@ -86,7 +83,13 @@ function RequestQueue() {
           .in('status', ['applied', 'rejected', 'failed', 'cancelled'])
           .order('reviewed_at', { ascending: false, nullsFirst: false }).limit(10),
         '최근 처리'),
-    ])
+  ])
+
+  const fetchRequests = async () => {
+    pendingChanged() // 사이드바 대기 배지도 같이 맞춘다 (페이지는 새로고침하지 않음)
+    setOpenReq(null) // 처리가 끝나면 드로어를 닫는다 (사라진 신청이 열려 있으면 안 됨)
+    setLoading(true)
+    const [open, done] = await loadRows()
     setRequests(open.rows)
     setRecent(done.rows)
     setLoadError(open.error)
@@ -94,6 +97,52 @@ function RequestQueue() {
   }
 
   useEffect(() => { fetchRequests() }, [])
+
+  // 신청이 바뀌는 순간 반영한다(실시간) — 디스코드에서 승인하면 새로고침 없이 승인 버튼이 풀린다.
+  // 조용히 다시 읽는다: 로딩 표시를 띄우지 않고, 열어 둔 신청은 닫지 않고 내용만 바꾼다.
+  // 승인 처리 중에는 건드리지 않는다 — 처리가 끝나면 어차피 다시 읽는다.
+  const busyRef = useRef(false)
+  useEffect(() => { busyRef.current = !!busyId || bulkBusy }, [busyId, bulkBusy])
+  useEffect(() => {
+    if (DEMO) return // 체험판은 메모리 안의 예시 데이터라 밖에서 바뀔 일이 없다
+    let timer
+    const quiet = async () => {
+      if (busyRef.current) return
+      const [open, done] = await loadRows()
+      if (open.error || busyRef.current) return // 못 읽었으면 화면을 비우지 않고 그대로 둔다
+      pendingChanged()
+      setRequests(open.rows)
+      setRecent(done.rows)
+      setOpenReq((cur) => (cur ? open.rows.find((r) => r.id === cur.id) || null : null))
+    }
+    // 여러 건이 한꺼번에 바뀌어도 한 번만 읽는다
+    const soon = () => { clearTimeout(timer); timer = setTimeout(quiet, 300) }
+    const channel = supabase.channel('approval-queue')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'aws_requests' }, soon)
+      // 연결이 붙을 때마다(처음 · 끊겼다 다시) 한 번 읽어, 끊긴 사이에 놓친 변경을 메운다
+      .subscribe((status) => { if (status === 'SUBSCRIBED') soon() })
+    const onVisible = () => { if (document.visibilityState === 'visible') soon() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      supabase.removeChannel(channel)
+    }
+  }, [])
+
+  // 디스코드 승인 요청이 빠진 신청이 있으면 지금 올린다(신청 화면에서 알림이 실패했을 때 대비).
+  // 새로 올라갔거나 올리지 못한 것이 있을 때만 목록을 다시 읽는다(못 올린 이유가 신청에 적힌다).
+  useEffect(() => { askDiscord().then((res) => { if (res?.sent > 0 || res?.ok === false) fetchRequests() }) }, [])
+
+  const resendDiscord = async (id) => {
+    if (!confirm('디스코드 승인 요청을 다시 보냅니다.\n앞서 받은 디스코드 승인이 있으면 지워지고 다시 승인받아야 합니다.')) return
+    setBusyId(id)
+    const res = await askDiscord(id)
+    if (!res.ok) alert('다시 보내지 못했습니다: ' + (res.error || ''))
+    else if (res.enabled === false) alert('디스코드 승인이 아직 연결되지 않았습니다.')
+    await fetchRequests()
+    setBusyId(null)
+  }
 
   // Terraform 에이전트가 처리할 리소스 타입 — Edge Function 대신 DB 상태만 변경
   const TERRAFORM_TYPES = ['vpc', 'subnet', 'ec2_instance', 'internet_gateway', 'route_table']
@@ -109,14 +158,10 @@ function RequestQueue() {
     const by = await approverLine()
 
     if (TERRAFORM_TYPES.includes(req.resource_type)) {
-      // Terraform 대상: DB 상태만 approved로 변경 → 로컬 에이전트가 처리.
-      // RLS로 관리자만 update 가능하므로 실패할 수 있다. 조용히 넘기면 승인된 줄 착각한다.
-      const { ok, error } = await runWrite(
-        supabase.from('aws_requests')
-          .update({ status: 'approved', reviewed_at: new Date().toISOString() })
-          .eq('id', id).eq('status', 'pending').select(),
-        '승인')
-      if (!ok) return { ok: false, error, alertText: error, message: error }
+      // Terraform 대상: 서버가 상태만 approved로 바꾼다 → 로컬 에이전트가 처리.
+      // 콘솔이 직접 바꾸지 않는다 — 서버가 디스코드 승인을 확인한 뒤에만 넘긴다(DB도 직접 바꾸는 것을 막는다).
+      const res = await callFunction('aws-request-apply', { request_id: id })
+      if (!res.ok) return { ok: false, error: res.error, alertText: '승인하지 못했습니다: ' + res.error, message: res.error }
       notify(`✅ **승인 (Terraform 대기)**\n${actionLabel}: ${reqName}${by}\n→ 로컬 에이전트가 자동 적용 예정`)
       return { ok: true, message: '승인 · 노트북의 에이전트가 Terraform으로 적용합니다' }
     }
@@ -130,7 +175,7 @@ function RequestQueue() {
     if (data.staged) {
       // 일반 관리자가 2차 승인 대상(삭제, prod·db 권한 부여)을 승인한 경우.
       // 실제 작업은 아직 일어나지 않았다.
-      const what = isDeleteAction(req.action) ? '삭제' : '부여'
+      const what = superVerb(req.action)
       notify(`🕓 **1차 승인**\n${actionLabel}: ${reqName}${by}\n→ 최고 관리자 최종 승인 대기 중`)
       return { ok: true, staged: true, alertText: `1차 승인되었습니다. 2차 승인 후 ${what}됩니다.`, message: `1차 승인 · 2차 승인 후 ${what}됩니다` }
     }
@@ -303,7 +348,7 @@ function RequestQueue() {
             onApprove={approveChecked} onUncheck={toggleCheck} onClear={() => setCheckedAll([])} />
         ) : (
           <ReqDrawer r={openReq || checkedRequests[0] || null} busyId={busyId} isSuper={isSuper === true}
-            onApprove={approve} onReject={reject}
+            onApprove={approve} onReject={reject} onDiscord={resendDiscord}
             onClose={() => { setOpenReq(null); if (checkedRequests.length === 1) setCheckedAll([]) }} />
         )}
       </div>

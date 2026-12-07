@@ -10,6 +10,17 @@ import { callFunction } from './db'
 export async function notify(message) {
   const res = await callFunction('notify-discord', { content: message })
   if (!res.ok) console.error('Discord 알림 실패:', res.error)
+  // 새 신청이 접수되면 디스코드 승인이 필요한 것을 승인 채널에 올린다.
+  // 신청을 넣는 화면이 여러 곳이라, 모두가 거치는 여기 한 곳에서 부른다.
+  if (String(message).startsWith('📋')) askDiscord()
+}
+
+// 디스코드 승인 요청 — 최고 관리자 승인 대상은 디스코드에서 먼저 승인받아야 콘솔에서 적용할 수 있다.
+// 무엇을 올릴지는 서버가 DB를 보고 정한다. resend에 신청 id를 주면 그 신청을 다시 올린다(앞서 받은 승인은 지워진다).
+export async function askDiscord(resend) {
+  const res = await callFunction('discord-request', resend ? { resend } : {})
+  if (!res.ok) console.error('디스코드 승인 요청 실패:', res.error)
+  return res
 }
 
 /** 신청 payload에서 핵심 내용 한줄 요약 */
@@ -19,6 +30,13 @@ export function summarizePayload(action, payload) {
   if (action === 'grant_env_access' || action === 'revoke_env_access') {
     const verb = action === 'grant_env_access' ? '부여' : '회수'
     return `${p.user_name || '-'} → env-${p.environment} ${verb}`
+  }
+  // IAM 정책 붙이기 · 떼기
+  if (action === 'attach_iam_policies') {
+    return `${p.user_name || '-'} ← ${(p.policies || []).map((x) => x.name).join(', ')}`
+  }
+  if (action === 'detach_iam_policies') {
+    return `${p.user_name || '-'} 에서 ${[...(p.policies || []), ...(p.inline || [])].join(', ')}`
   }
   // SG
   if (action === 'add_rules' || action === 'create_sg') {

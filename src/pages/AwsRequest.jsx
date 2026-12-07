@@ -10,6 +10,7 @@ import { MyReqGrouped, MiniCal } from '../components/RequestHistory'
 import { localDateKey } from '../lib/date'
 import { ACTION_LABEL, ReqCard, reqTitle } from '../lib/aws'
 import { checkRequest, SEVERITY_LABEL } from '../lib/rules'
+import { isConsoleAccount } from '../lib/iam'
 import { SgForm, WafForm, IamUserForm } from './forms/AwsForms'
 import { EnvAccessForm } from './forms/EnvAccessForm'
 import CheckResultModal from '../components/CheckResultModal'
@@ -81,7 +82,8 @@ export default function AwsRequest({ resourceType = 'security_group' }) {
       '리소스 목록')
     setSgOptions(dedupeByResource(rows.filter((s) => s.resource_type === 'security_group')))
     setAclOptions(dedupeByResource(rows.filter((s) => s.resource_type === 'waf_web_acl')))
-    setUserOptions(dedupeByResource(rows.filter((s) => s.resource_type === 'iam_user')))
+    // 콘솔이 쓰는 계정은 고르는 칸에서 뺀다 — 그 계정의 권한은 AWS 콘솔에서만 바꾼다
+    setUserOptions(dedupeByResource(rows.filter((s) => s.resource_type === 'iam_user' && !isConsoleAccount(s.resource_name))))
     setNaclOptions(dedupeByResource(rows.filter((s) => s.resource_type === 'network_acl')))
     setVpcOptions(dedupeByResource(rows.filter((s) => s.resource_type === 'vpc')))
     setOptionsError(error)

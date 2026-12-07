@@ -1,5 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+// 점검 이름표·ISMS-P 대응표는 화면과 같은 파일을 쓴다. 복사해 두면 한쪽만 고쳐져 갈라진다.
+import { checkLabel, ismspFor } from '../../../src/lib/scan.js'
+import { chatWithFallback } from '../_shared/chat.ts'
 
 // 자유 질의 — 지식 베이스 전체에 대해 물으면 근거를 인용해 답한다.
 //
@@ -11,10 +14,9 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 //     2. "제출된 자료에서 위반이 발견되지 않았습니다" 같은 신청-검토 말투로 답한다.
 //   그래서 검색 범위와 프롬프트만 질의용으로 바꾼 함수를 따로 둔다. 생성 뼈대는 같다.
 
-const NIM_CHAT = 'https://integrate.api.nvidia.com/v1/chat/completions'
 const NIM_EMBED = 'https://integrate.api.nvidia.com/v1/embeddings'
-const CHAT_MODEL = 'openai/gpt-oss-20b'
-const EMBED_MODEL = 'nvidia/nemotron-3-embed-1b'
+// 답변 모델은 _shared/chat.ts의 순서대로 쓴다. 고른 근거는 rag-explain 머리 주석에 있다.
+const EMBED_MODEL = 'nvidia/nemotron-3.5-embed-1b'
 
 // 자유 질의는 어느 출처가 답일지 미리 알 수 없다. 섞어서 상위 N개를 뽑되,
 // 우리 설계(virtual_infra)와 정책(policy)은 '우리 회사'를 묻는 질문에서 묻히기 쉬워
@@ -27,6 +29,12 @@ const PRIORITY = [
 const MIX_COUNT = 8   // 나머지는 전 출처 섞어서 상위 이만큼
 const MIX_MIN = 0.30
 
+// 우리 계정의 지금 점검 결과(Prowler). 지식 베이스에 넣지 않고 물을 때마다 읽는다 —
+// 매일 바뀌어서, 넣어 두면 이미 고친 것도 계속 남는다.
+const SEV_ORDER = ['critical', 'high', 'medium', 'low']
+const SEV_LABEL: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' }
+const RES_SHOWN = 8   // 점검 하나에 리소스가 많으면 이만큼만 적고 나머지는 개수로
+
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -36,6 +44,7 @@ const json = (b: unknown, status = 200) =>
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  const startedAt = Date.now()   // 함수 제한(150초)은 여기서부터 — 답변 모델 기한을 이걸로 잰다
 
   try {
     const url = Deno.env.get('SUPABASE_URL')!
@@ -47,13 +56,17 @@ serve(async (req) => {
     const db = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, {
       global: { headers: { Authorization: authHeader } },
     })
+    // 실제로 로그인한 사람만. 공개 키(anon)도 '키'라서 토큰 유무만 보면 통과한다 —
+    // 그러면 아무나 우리 NIM 키로 임베딩·답변 모델을 돌릴 수 있다.
     const { data: { user } } = await db.auth.getUser(token)
-    const client = user ? db : createClient(url, token)
+    if (!user) return json({ ok: false, error: '로그인이 필요합니다' }, 401)
+    const client = db
 
     const key = Deno.env.get('NIM_API_KEY')
     if (!key) return json({ ok: false, error: 'NIM_API_KEY가 설정되지 않았습니다' }, 500)
 
-    const { question, model = CHAT_MODEL } = await req.json()
+    // model: 시험할 때만 콕 집는다. 비우면 정해 둔 순서대로.
+    const { question, model = null } = await req.json()
     if (!question || !String(question).trim()) {
       return json({ ok: false, error: 'question이 필요합니다' }, 400)
     }
@@ -63,7 +76,7 @@ serve(async (req) => {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: EMBED_MODEL, input: [`query: ${question}`],
+        model: EMBED_MODEL, input: [question], input_type: 'query',
         encoding_format: 'float', truncate: 'END',
       }),
     })
@@ -107,7 +120,37 @@ serve(async (req) => {
     if (mixErr) throw mixErr
     take(mixed)
 
-    if (collected.length === 0) {
+    // 3) 점검 결과 — 질문한 사람의 권한(RLS)으로 읽는다. 관리자는 전체, 신청자는 자기
+    //    리소스만 보인다. 점검 결과 화면과 같은 규칙이다. 해결된 건 빼고 미해결만.
+    const { data: findings, error: fErr } = await client.from('scan_findings')
+      .select('check_id, resource_id, severity, environment, hold_kind, hold_until, last_seen_at')
+      .is('resolved_at', null)
+      .limit(500)
+    if (fErr) throw fErr
+    const now = Date.now()
+    // 보류·예외는 기한 안에서만 유효하다(영구 예외 없음). 기한이 지나면 다시 미해결로 본다.
+    const heldOf = (f) => f.hold_until && Date.parse(f.hold_until) > now
+      ? `${f.hold_kind === 'exception' ? '예외' : '보류'} ~${String(f.hold_until).slice(0, 10)}` : null
+    const groups = new Map<string, { check_id: string; severity: string; items: Array<Record<string, unknown>> }>()
+    let lastSeen = ''
+    for (const f of findings ?? []) {
+      if (!groups.has(f.check_id)) groups.set(f.check_id, { check_id: f.check_id, severity: f.severity, items: [] })
+      groups.get(f.check_id)!.items.push(f)
+      if (f.last_seen_at > lastSeen) lastSeen = f.last_seen_at
+    }
+    const scanGroups = [...groups.values()].sort((a, b) =>
+      (SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.severity)) || (b.items.length - a.items.length))
+    const scanText = scanGroups.map((g) => {
+      const res = g.items.slice(0, RES_SHOWN).map((f) => {
+        const held = heldOf(f)
+        return `${f.resource_id}${f.environment ? `(${f.environment})` : ''}${held ? ` [${held}]` : ''}`
+      }).join(', ') + (g.items.length > RES_SHOWN ? ` 외 ${g.items.length - RES_SHOWN}개` : '')
+      const isms = ismspFor(g.check_id).map((x) => `${x.no} ${x.title}`).join(', ')
+      return `- ${SEV_LABEL[g.severity] || g.severity} · ${checkLabel(g.check_id)} (점검 ID ${g.check_id})`
+        + ` · 리소스 ${g.items.length}개: ${res}${isms ? ` · ISMS-P ${isms}` : ''}`
+    }).join('\n')
+
+    if (collected.length === 0 && scanGroups.length === 0) {
       return json({
         ok: true,
         answer: '관련된 자료를 찾지 못했습니다. 질문을 조금 더 구체적으로 적어 주세요.',
@@ -115,7 +158,7 @@ serve(async (req) => {
       })
     }
 
-    // 3) 프롬프트 — 자유 질의용. 근거에 없으면 지어내지 말 것.
+    // 4) 프롬프트 — 자유 질의용. 근거에 없으면 지어내지 말 것.
     const EXCERPT = 600
     const context = collected
       .map((d) => `[${d.source} · ${d.ref}] ${String(d.content).slice(0, EXCERPT)}`)
@@ -138,37 +181,27 @@ serve(async (req) => {
       '4. 한국어로, 핵심부터 3~5문장. 목록·제목·굵은 글씨 없이 문장으로만.',
       '5. 문장 끝이나 본문 어디에도 [출처]·[ismsp 2.6.4] 같은 대괄호 인용을 붙이지 마세요.',
       '   근거 출처는 화면이 답변 아래에 따로 보여줍니다. 본문은 인용 없이 깔끔하게 쓰세요.',
+      '6. "우리 계정 점검 결과"는 지금 실제 AWS 계정을 자동 점검해 나온 미해결 항목입니다.',
+      '   현재 상태·점검 결과·취약점·급한 것을 물으면 여기서 답하고, 심각도(Critical/High/Medium/Low)와',
+      '   리소스 이름을 그대로 쓰세요. 급한 순서는 Critical → High → Medium → Low입니다.',
+      '   [예외 ~날짜]·[보류 ~날짜]가 붙은 리소스는 관리자가 기한을 정해 미뤄 둔 것이라 급한 것에서 빼고,',
+      '   물으면 미뤄 둔 상태라고 설명하세요. 점검 결과와 상관없는 질문에는 꺼내지 마세요.',
     ].join('\n')
 
     const userPrompt = [
       `질문: ${question}`,
       '',
       '참고 자료:',
-      context,
+      context || '(없음)',
+      '',
+      scanGroups.length
+        ? `우리 계정 점검 결과 (미해결 ${findings!.length}건, 마지막 점검 ${lastSeen.slice(0, 16).replace('T', ' ')} UTC):\n${scanText}`
+        : '우리 계정 점검 결과: 볼 수 있는 미해결 항목이 없습니다.',
     ].join('\n')
 
-    const chatRes = await fetch(NIM_CHAT, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: userPrompt },
-        ],
-        temperature: 0.2,
-        max_tokens: 1400,   // gpt-oss는 본문 전에 추론을 먼저 써서 넉넉히 준다
-      }),
-    })
-    if (!chatRes.ok) {
-      const d = await chatRes.text().catch(() => '')
-      throw new Error(`답변 생성 실패 (${chatRes.status}): ${d.slice(0, 200)}`)
-    }
-    const chat = await chatRes.json()
-    let answer = chat.choices?.[0]?.message?.content?.trim() || ''
     // 프롬프트로 막았지만 모델이 습관적으로 붙이는 대괄호 인용을 한 번 더 걷어낸다.
     // [ismsp · 2.6.4 …], [virtual_infra · vinfra-…] 처럼 출처를 가리키는 것만 지운다.
-    answer = answer
+    const clean = (s: string) => s.trim()
       // 출처를 가리키는 대괄호 인용
       .replace(/\s*\[(?:ismsp|virtual_infra|policy|rule_engine|aws_baseline|gcp_baseline|mitre|owasp|mitigation|kev|concept)\b[^\]]*\]/gi, '')
       // **굵은 제목** 같은 마크다운 — 화면이 평문으로 그리므로 별표만 남는다
@@ -182,13 +215,35 @@ serve(async (req) => {
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
-    if (!answer) {
-      throw new Error(`답변이 비어 있습니다 (finish_reason: ${chat.choices?.[0]?.finish_reason}, `
-        + `완성 토큰: ${chat.usage?.completion_tokens})`)
-    }
 
-    // 4) 출처 목록 — 화면이 근거로 보여준다
-    const sources = collected.map((d) => {
+    // 모델 순서대로 — 앞 모델이 시간 안에 답을 못 하면 다음으로 넘어간다(_shared/chat.ts).
+    const { content: answer, model: answeredBy, tried } = await chatWithFallback(key, {
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: 0.2,
+      // 추론형이라 본문 전에 생각을 먼저 쓴다. glm은 생각만 3,600자를 쓰고 1,400에서 잘린 적이 있다.
+      max_tokens: 2000,
+      model,
+      clean,
+      startedAt,
+    })
+
+    // 5) 출처 목록 — 화면이 근거로 보여준다
+    // 점검 결과는 답에 실제로 나온 것만 근거로 단다. 늘 다 달면 점검과 상관없는 질문에도
+    // 배지가 수십 개 붙는다. 리소스 이름만으로 가리면 안 된다 — soso1 하나가 점검 4종에
+    // 걸려 있어 "soso1의 Critical"만 말해도 넷 다 붙었다. 그 점검의 심각도도 답에 있어야 단다.
+    const scanSources = scanGroups
+      .filter((g) => answer.includes(g.check_id)
+        || (answer.includes(SEV_LABEL[g.severity] || g.severity) && g.items.some((f) => answer.includes(String(f.resource_id)))))
+      .map((g) => ({
+        source: 'scan',
+        ref: g.check_id,
+        similarity: null,
+        title: `${SEV_LABEL[g.severity] || g.severity} · ${g.items.map((f) => f.resource_id).join(', ')}`.slice(0, 120),
+      }))
+    const sources = [...scanSources, ...collected.map((d) => {
       const first = String(d.content || '').split('\n').map((s) => s.trim()).filter(Boolean)[0] || ''
       return {
         source: d.source,
@@ -196,9 +251,10 @@ serve(async (req) => {
         similarity: d.similarity ?? null,
         title: first.slice(0, 80),
       }
-    })
+    })]
 
-    return json({ ok: true, question, answer, model, sources })
+    // tried: 어느 모델이 몇 초 걸려 실패했는지. 느려진 모델을 다시 잴 때 근거가 된다.
+    return json({ ok: true, question, answer, model: answeredBy, tried, sources })
   } catch (e) {
     console.error('rag-ask error:', e)
     return json({ ok: false, error: String(e instanceof Error ? e.message : e) }, 500)

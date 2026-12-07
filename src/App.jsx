@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useLayoutEffect } from 'react'
 import { HashRouter, Routes, Route } from 'react-router-dom'
 import './index.css'
 import { supabase } from './lib/supabase'
@@ -22,7 +22,29 @@ import GcpApproval from './pages/GcpApproval'
 import InfraRequest from './pages/InfraRequest'
 import RequesterHome from './pages/RequesterHome'
 import AdminUsers from './pages/AdminUsers'
+import WafBaseline from './pages/WafBaseline'
+import Firewall from './pages/Firewall'
+import Iam from './pages/Iam'
 import { useIsAdmin, useIsSuperAdmin } from './lib/auth'
+import { DEMO } from './lib/demo/mode'
+
+// 체험 모드 띠. 사이드바가 이 높이만큼 내려 앉아야 해서(index.css --demo-h) 실제 높이를 재서 넘긴다 —
+// 화면 폭에 따라 문구가 두 줄이 되면 높이가 달라진다.
+function DemoBar() {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const ro = new ResizeObserver(([e]) => root.style.setProperty('--demo-h', `${Math.ceil(e.borderBoxSize?.[0]?.blockSize ?? e.target.offsetHeight)}px`))
+    ro.observe(ref.current)
+    return () => { ro.disconnect(); root.style.removeProperty('--demo-h') }
+  }, [])
+  return (
+    <div className="demo-bar" ref={ref}>
+      <b>체험 모드</b>
+      <span>예시 데이터입니다. 신청·승인을 눌러도 실제 AWS에는 아무것도 반영되지 않고, 새로 고침하면 처음으로 돌아갑니다.</span>
+    </div>
+  )
+}
 
 // 관리자 전용 라우트 — 사이드바에서 감춰도 URL을 직접 치면 들어와지므로 여기서도 막는다.
 // (최종 차단은 RLS와 Edge Function이 하고, 이건 화면상 안내용)
@@ -102,7 +124,9 @@ export default function App() {
 
   return (
     <HashRouter>
-      <Shell onLogout={logout} email={session.user?.email}>
+      {DEMO && <DemoBar />}
+      {/* 체험판은 로그아웃 버튼을 두지 않는다(onLogout 없음 → Sidebar가 감춤) */}
+      <Shell onLogout={DEMO ? null : logout} email={session.user?.email}>
         <Routes>
             <Route path="/" element={<RootPage />} />
             <Route path="/vuln" element={<VulnScan />} />
@@ -122,6 +146,10 @@ export default function App() {
             <Route path="/ask" element={<SecurityAsk />} />
             {/* scan_runs는 RLS가 관리자만 읽게 한다 — 화면도 같이 막는다 */}
             <Route path="/scan-history" element={<AdminRoute><ScanHistory /></AdminRoute>} />
+            <Route path="/waf-baseline" element={<AdminRoute><WafBaseline /></AdminRoute>} />
+            {/* 스냅샷 원본(aws_resource_snapshots)은 RLS가 관리자만 읽게 한다 */}
+            <Route path="/firewall" element={<AdminRoute><Firewall /></AdminRoute>} />
+            <Route path="/iam" element={<AdminRoute><Iam /></AdminRoute>} />
             <Route path="/admin/users" element={<SuperAdminRoute><AdminUsers /></SuperAdminRoute>} />
             <Route path="/gcp/firewall" element={<GcpRequest resourceType="firewall_rule" />} />
             <Route path="/gcp/armor" element={<GcpRequest resourceType="cloud_armor" />} />

@@ -1,4 +1,5 @@
 import { checkRequest } from './rules'
+import { DEMO } from './demo/mode'
 
 // 신청 화면이 같이 쓰는 것들.
 //
@@ -37,6 +38,8 @@ export function ruleLabel(r) {
  * 실패하면 null — 못 알아냈다고 신청 자체를 막을 이유는 없다.
  */
 export async function myIp() {
+  // 체험 중에는 바깥 서비스에도 묻지 않는다 — 문서용 예시 주소(RFC 5737)
+  if (DEMO) return '203.0.113.10'
   try {
     const res = await fetch('https://api.ipify.org?format=json')
     if (!res.ok) return null

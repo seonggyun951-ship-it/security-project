@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { DEMO } from './demo/mode'
 
 // Supabase 조회는 에러를 흘려보내기 쉬운 구조다.
 //   const { data } = await supabase.from(...)   // error를 안 받으면
@@ -65,6 +66,8 @@ export async function cancelRequest(table, id, reason) {
 // Edge Function 호출 공통 — 인증 헤더 부착과 비정상 응답 처리를 한 곳에서 한다.
 // 기존에는 페이지마다 fetch를 따로 짜서 res.ok를 확인하지 않는 곳이 있었다.
 export async function callFunction(name, body = {}) {
+  // 체험 모드는 서버 함수 대신 메모리의 예시 데이터를 바꾼다. 필요할 때만 내려받는다.
+  if (__DEMO__) return (await import('./demo/functions')).demoFunction(name, body)
   const base = import.meta.env.VITE_SUPABASE_URL
   try {
     const { data: { session } } = await supabase.auth.getSession()

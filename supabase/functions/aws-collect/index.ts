@@ -4,6 +4,7 @@ import { EC2Client, DescribeSecurityGroupsCommand, DescribeVpcsCommand, Describe
 import { IAMClient, ListRolesCommand, ListPoliciesCommand, ListUsersCommand, ListGroupsForUserCommand,
          ListAttachedUserPoliciesCommand, ListUserPoliciesCommand } from 'npm:@aws-sdk/client-iam@3'
 import { WAFV2Client, ListWebACLsCommand, GetWebACLCommand } from 'npm:@aws-sdk/client-wafv2@3'
+import { loadBaselineState, baselineFindings, BASELINE_CHECK } from '../../../src/lib/wafBaseline.js'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -200,6 +201,44 @@ async function collectWafScope(waf, scope, region) {
   return results
 }
 
+// WAF 기본 룰이 빠지거나 달라진 Web ACL을 점검 결과(scan_findings)에 올리고, 고쳐진 것은 닫는다.
+//
+// 점검 에이전트(terraform/scan.js)도 하루 한 번 같은 판정을 올린다. 여기서도 하는 이유는 속도다 —
+// 일괄 적용이 승인되면 곧바로 수집이 돌고, 그때 닫혀야 '조치가 먹혔다'가 화면에 바로 보인다.
+// 에이전트를 기다리면 다음 날까지 위반으로 남는다. 판정은 둘 다 src/lib/wafBaseline.js 하나를 쓴다.
+async function syncBaselineFindings(supabase) {
+  const { acls, rules } = await loadBaselineState(supabase)
+  const { rows } = baselineFindings(acls, rules)
+  const now = new Date().toISOString()
+
+  // 이 Web ACL을 만든 신청 — 주인에게도 보이게 한다(에이전트의 buildOwnerMap과 같은 기준)
+  const { data: made } = await supabase.from('aws_requests')
+    .select('id, requester_email, result').eq('status', 'applied').eq('action', 'create_acl').limit(500)
+  const owner = new Map((made || []).map((r) => [r.result?.web_acl_id, r]))
+
+  if (rows.length > 0) {
+    const { error } = await supabase.from('scan_findings').upsert(rows.map((r) => ({
+      ...r,
+      request_id: owner.get(r.resource_id)?.id || null,
+      owner_email: owner.get(r.resource_id)?.requester_email || null,
+      last_seen_at: now,
+      resolved_at: null,   // 다시 나타났으면 닫힘을 취소한다
+    })), { onConflict: 'check_id,resource_id' })
+    if (error) throw error
+  }
+
+  // 이번에 안 걸린 것 = 고쳐진 것
+  const still = new Set(rows.map((r) => `${r.check_id}::${r.resource_id}`))
+  const { data: open, error: openErr } = await supabase.from('scan_findings')
+    .select('id, check_id, resource_id').in('check_id', Object.values(BASELINE_CHECK)).is('resolved_at', null)
+  if (openErr) throw openErr
+  const gone = (open || []).filter((f) => !still.has(`${f.check_id}::${f.resource_id}`)).map((f) => f.id)
+  if (gone.length > 0) {
+    const { error } = await supabase.from('scan_findings').update({ resolved_at: now }).in('id', gone)
+    if (error) throw error
+  }
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   try {
@@ -314,6 +353,13 @@ serve(async (req) => {
           .upsert(seen.slice(i, i + 200), { onConflict: 'resource_type,resource_id' })
         if (error) throw error
       }
+    }
+
+    // 방금 읽어 온 Web ACL로 WAF 기본 룰을 다시 견준다. 수집이 실패한 것은 아니므로 여기서 틀어져도 수집은 끝낸다.
+    try {
+      await syncBaselineFindings(supabase)
+    } catch (e) {
+      console.error('WAF 기본 룰 점검 반영 실패 (수집은 계속):', e)
     }
 
     // 수집이 끝났음을 남긴다. 승인 트리거가 세워둔 '수집 필요' 표시를 여기서 내린다.

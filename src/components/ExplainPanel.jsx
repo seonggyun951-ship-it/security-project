@@ -4,6 +4,7 @@ import { checkRequest } from '../lib/rules'
 import { summarizePayload } from '../lib/discord'
 import { ACTION_LABEL } from '../lib/aws'
 import { knowledgeRefsFor } from '../lib/scan'
+import { DEMO } from '../lib/demo/mode'
 
 // 무엇이 왜 문제인지 자연어로 풀어 보여준다.
 //
@@ -92,6 +93,10 @@ export default function ExplainPanel({ request, finding, trigger = 0 }) {
     setOpenSource(null)
     setState('done')
   }
+
+  // 체험 사이트는 AI를 부르지 않고 미리 만든 답만 보여 준다. 미리 만든 건 점검 결과 설명뿐이라
+  // 신청 설명(승인 화면·신청서 점검 창)은 아예 감춘다.
+  if (DEMO && !finding) return null
 
   return (
     <div className="xp">

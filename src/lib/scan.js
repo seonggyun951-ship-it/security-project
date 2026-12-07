@@ -88,6 +88,10 @@ export const CHECK_LABEL = {
   cloudtrail_kms_encryption_enabled: '로그가 암호화되어 있지 않습니다',
   cloudtrail_multi_region_enabled_logging_management_events: '읽기·쓰기 활동 중 일부만 기록합니다',
   cloudtrail_bedrock_logging_enabled: 'Bedrock 호출 기록이 남지 않습니다',
+
+  // WAF 기본 룰 — Prowler가 아니라 우리 판정이다(wafBaseline.js). 관리자가 정한 기본 룰과 Web ACL을 견준다.
+  waf_baseline_rule_missing: '반드시 있어야 하는 기본 룰이 빠져 있습니다',
+  waf_baseline_rule_changed: '기본 룰이 정해 둔 것과 다르게 바뀌어 있습니다',
 }
 
 // 점검에서 걸린 항목이 ISMS-P 인증기준 중 무엇에 닿는지.
@@ -223,6 +227,10 @@ export const ISMSP_MAP = {
   iam_support_role_created: [],        // 2.11.1은 사고 대응 절차·조직
   vpc_subnet_different_az: [],         // 2.12.1은 재해 유형 식별과 복구목표(RTO/RPO) 정의를
   vpc_different_regions: [],           // 요구한다. AZ·리전 분산은 그 계획의 구현 수단일 뿐
+
+  // WAF 기본 룰은 우리가 정한 사내 기준이다. 인증기준 안내서와 대조해 보기 전이라 비워 둔다.
+  waf_baseline_rule_missing: [],
+  waf_baseline_rule_changed: [],
 }
 
 // 이 설정이 공격자에게 어떻게 쓰이는지 — MITRE ATT&CK 기법과 OWASP 항목.
@@ -256,6 +264,9 @@ export const ATTACK_MAP = {
   ec2_networkacl_allow_ingress_any_port: ['T1190'],
   ec2_securitygroup_allow_ingress_from_internet_to_any_port: ['T1190'],
   ec2_instance_public_ip: ['T1190'],
+  // WAF 규칙이 빠지거나 느슨하게 바뀌면 그 규칙이 막던 웹 공격이 서비스까지 그대로 닿는다.
+  waf_baseline_rule_missing: ['T1190'],
+  waf_baseline_rule_changed: ['T1190'],
 
   // 메타데이터 서비스에서 인스턴스 자격증명을 긁어가는 기법. 이 체크와 정확히 같은 얘기다.
   ec2_instance_imdsv2_enabled: ['T1552.005'],
@@ -413,6 +424,8 @@ export const OWASP_MAP = {
   iam_check_saml_providers_sts: [],
   iam_securityaudit_role_created: [],
   iam_support_role_created: [],
+  waf_baseline_rule_missing: [],   // 어떤 규칙이 빠졌느냐에 따라 항목이 달라져 하나로 못 박을 수 없다
+  waf_baseline_rule_changed: [],
 }
 
 // 화면과 설명에 쓸 이름표. 매핑에 등장하는 것만 둔다 —
@@ -484,6 +497,7 @@ const KIND_RULES = [
   [/^cloudwatch_/, 'CloudWatch'],
   [/^rds_/, 'RDS'],
   [/^kms_/, 'KMS'],
+  [/^waf_/, 'WAF Web ACL'],
 ]
 
 // 점검에서 걸린 항목을 어떤 신청으로 고칠 수 있는지.
@@ -496,6 +510,11 @@ const KIND_RULES = [
 export function remedyFor(checkId, resourceId) {
   const id = String(checkId || '')
   if (!resourceId) return null
+
+  // WAF 기본 룰 — 한 건씩 신청하지 않고 기본 룰 화면에서 빠진 곳 전체를 한 번에 신청한다.
+  if (/^waf_baseline_rule_/.test(id)) {
+    return { to: '/waf-baseline', label: 'WAF 기본 룰 일괄 적용 신청', state: {} }
+  }
 
   const portMatch = /_tcp_port_(\d+)$/.exec(id)
   const port = portMatch ? Number(portMatch[1]) : null

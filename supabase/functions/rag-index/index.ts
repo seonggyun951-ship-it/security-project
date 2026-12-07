@@ -10,7 +10,9 @@ const NIM_EMBED = 'https://integrate.api.nvidia.com/v1/embeddings'
 // 이전 모델(llama-nemotron-embed-1b-v2)은 2026-08-25 서비스 종료됐다.
 // 살아 있는 임베딩 모델을 전부 호출해 확인한 뒤 이걸로 옮겼다 —
 // 34개 언어, 32K 컨텍스트, RTEB 종합 1위.
-const MODEL = 'nvidia/nemotron-3-embed-1b'
+// 그 nemotron-3-embed-1b도 2026-11-23 18:00 KST에 종료(410)돼 같은 2048차원인 3.5로 옮겼다.
+// 8b(4096차원, 2048로 줄여 받을 수 있음)도 살아 있지만 2.5배 느리다.
+const MODEL = 'nvidia/nemotron-3.5-embed-1b'
 // 2048은 pgvector의 hnsw 색인 한계(2000)를 넘는다.
 // 값은 vector(2048)로 두고 색인만 halfvec으로 캐스팅해 건다 (migrations/20260825_embed_2048.sql).
 const DIMENSIONS = 2048
@@ -34,15 +36,16 @@ async function hashOf(text: string) {
 }
 
 // 문서를 넣을 때는 'passage', 검색어는 'query'로 구분해야 한다.
-// 이전 embedqa 계열은 input_type 파라미터로 받았지만 nemotron-3는 텍스트 앞에
-// 'passage: ' / 'query: ' 접두사를 붙이는 방식이다. 빠뜨리면 검색 품질이 떨어진다.
+// nemotron-3.5는 input_type 파라미터로 받는다(없으면 400). 이전 nemotron-3는 텍스트 앞에
+// 'passage: ' / 'query: ' 접두사를 붙였다.
 async function embed(key: string, texts: string[], inputType: 'passage' | 'query') {
   const res = await fetch(NIM_EMBED, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: MODEL,
-      input: texts.map((t) => `${inputType}: ${t}`),
+      input: texts,
+      input_type: inputType,
       encoding_format: 'float',
       truncate: 'END',
     }),
@@ -140,9 +143,14 @@ serve(async (req) => {
     // 한 번에 다 처리하면 함수 실행 시간을 넘긴다. 정해진 만큼만 하고 남은 수를
     // 돌려주면, 부르는 쪽이 0이 될 때까지 반복하면 된다.
     if (reembed) {
+      // 벡터가 없거나 예전 모델로 만든 것. 벡터를 먼저 비우지 않아도 되므로 다시 만드는 동안
+      // 검색이 끊기지 않는다(모델 이름에 점·빗금이 있어 따옴표로 감싼다).
+      // 내용 검사로 거절된 문서는 벡터 없이 model만 지금 모델로 적어 둔다 — 안 그러면 매번 다시 골라져
+      // 묶음을 깨뜨린다(검색에는 안 나온다).
+      const STALE = `model.is.null,model.neq."${MODEL}"`
       const take = Math.min(Number(reembed.limit) || 64, 256)
       const { data: rows, error: selErr } = await admin
-        .from('knowledge').select('id, content').is('embedding', null).limit(take)
+        .from('knowledge').select('id, content').or(STALE).limit(take)
       if (selErr) throw selErr
 
       let updated = 0
@@ -157,14 +165,30 @@ serve(async (req) => {
             if (error) errors.push(`${slice[j].id}: ${error.message}`)
             else updated++
           }
-        } catch (e) {
-          errors.push(String(e).slice(0, 150))
+        } catch (_e) {
+          // 묶음에 하나라도 걸리면 묶음 전체가 실패한다 — nemotron-3.5는 일부 공격 기법 문서를
+          // 내용 검사로 거절한다(422, 3,496건 중 5건). 하나씩 다시 넣어 걸리는 것만 남긴다.
+          for (const row of slice) {
+            await sleep(RATE_GAP_MS)
+            try {
+              const [vector] = await embed(key, [row.content], 'passage')
+              const { error } = await admin.from('knowledge')
+                .update({ embedding: vector, model: MODEL }).eq('id', row.id)
+              if (error) errors.push(`${row.id}: ${error.message}`)
+              else updated++
+            } catch (e) {
+              errors.push(`${row.id}: ${String(e).slice(0, 120)}`)
+              if (String(e).includes('(422)')) {
+                await admin.from('knowledge').update({ embedding: null, model: MODEL }).eq('id', row.id)
+              }
+            }
+          }
         }
         if (i + BATCH_SIZE < rows.length) await sleep(RATE_GAP_MS)
       }
 
       const { count: remaining } = await admin
-        .from('knowledge').select('id', { count: 'exact', head: true }).is('embedding', null)
+        .from('knowledge').select('id', { count: 'exact', head: true }).or(STALE)
 
       return json({ ok: errors.length === 0, model: MODEL, updated, remaining, errors })
     }
